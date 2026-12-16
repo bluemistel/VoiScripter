@@ -233,6 +233,8 @@ interface HeaderProps {
   onImportCSV: (file: File, options?: { mode: 'append' | 'new'; projectName?: string }) => void;
   onImportCharacterCSV: (file: File) => void;
   onImportJson: (file: File) => void;
+  /** 絵コンテの交換パッケージ（.vsbx）を読み込む */
+  onImportStoryboardPackage: (file: File) => void;
   isDarkMode: boolean;
   saveDirectory: string;
   onSaveDirectoryChange: (directory: string) => void;
@@ -327,6 +329,7 @@ export default function Header(props: HeaderProps) {
     onImportCSV,
     onImportCharacterCSV,
     onImportJson,
+    onImportStoryboardPackage,
     isDarkMode,
     saveDirectory,
     onSaveDirectoryChange,
@@ -581,6 +584,15 @@ export default function Header(props: HeaderProps) {
     event.target.value = '';
   };
 
+  const handleStoryboardPackageImport = (event: React.ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (file) {
+      onImportStoryboardPackage(file);
+    }
+    event.target.value = '';
+    setIsImportMenuOpen(false);
+  };
+
   // シーン追加ダイアログ用state
   const [isAddSceneDialogOpen, setIsAddSceneDialogOpen] = useState(false);
   const [newSceneName, setNewSceneName] = useState('');
@@ -675,7 +687,7 @@ export default function Header(props: HeaderProps) {
               <ArrowDownTrayIcon />
             </HeaderIconButton>
             {isImportMenuOpen && (
-              <div className={`absolute right-0 mt-2 w-60 z-50 ${MENU_PANEL_CLASS}`}>
+              <div className={`absolute right-0 mt-2 w-72 z-50 ${MENU_PANEL_CLASS}`}>
                 <label className="block w-full text-left px-4 py-2 text-[13.5px] hover:bg-field text-fg cursor-pointer">
                   CSVインポート（話者,セリフ）
                   <input
@@ -701,6 +713,15 @@ export default function Header(props: HeaderProps) {
                     accept=".json"
                     className="hidden"
                     onChange={handleJsonImport}
+                  />
+                </label>
+                <label className="block w-full text-left px-4 py-2 text-[13.5px] hover:bg-field text-fg cursor-pointer">
+                  絵コンテのパッケージを読み込む（vsbx）
+                  <input
+                    type="file"
+                    accept=".vsbx"
+                    className="hidden"
+                    onChange={handleStoryboardPackageImport}
                   />
                 </label>
               </div>
@@ -811,6 +832,21 @@ export default function Header(props: HeaderProps) {
                     className="hidden"
                     onChange={(e) => {
                       handleJsonImport(e);
+                      setIsMobileMenuOpen(false);
+                    }}
+                  />
+                </label>
+                <label className="block w-full text-left px-4 py-3 text-[13.5px] hover:bg-field text-fg cursor-pointer">
+                  <div className="flex items-center space-x-3">
+                    <ArrowDownTrayIcon className="size-5 text-primary-text" />
+                    <span>絵コンテのパッケージを読み込む（vsbx）</span>
+                  </div>
+                  <input
+                    type="file"
+                    accept=".vsbx"
+                    className="hidden"
+                    onChange={(e) => {
+                      handleStoryboardPackageImport(e);
                       setIsMobileMenuOpen(false);
                     }}
                   />

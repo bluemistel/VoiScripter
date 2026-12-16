@@ -1,6 +1,14 @@
 import { Project, ScriptBlock, Character, MaterialCredit, EmotionSetting } from '@/types';
 import { buildEmptyScript } from '@/utils/scriptDefaults';
 import { DataManagementHook } from './useDataManagement';
+import { saveStoryPanelAsset } from '@/utils/storyPanelAssets';
+import {
+  importStoryboardPackage,
+  loadPackageImages,
+  readStoryboardPackage,
+  StoryboardPackageError,
+  summarizeStoryboardImport
+} from '@/utils/storyboardPackage';
 
 export interface ExportImportHook {
   handleExportCSV: (includeTogaki?: boolean, selectedOnly?: boolean, fileFormat?: 'csv' | 'txt', includeUserPreset?: boolean) => Promise<void>;
@@ -19,6 +27,8 @@ export interface ExportImportHook {
   handleImportCSV: (file: File, options?: { mode: 'append' | 'new'; projectName?: string }) => Promise<void>;
   handleImportCharacterCSV: (file: File) => Promise<void>;
   handleImportJson: (file: File) => Promise<void>;
+  /** 絵コンテの交換パッケージ（.vsbx）を読み込み、台本と区切り（カットの絵）を取り込む */
+  handleImportStoryboardPackage: (file: File) => Promise<void>;
   handleExportProjectJson: () => void;
   handleExportSceneCSV: (
     sceneIds: string[],
@@ -787,6 +797,58 @@ export const useExportImport = (
     }
   };
 
+  // 絵コンテの交換パッケージ（.vsbx）のインポート
+  const handleImportStoryboardPackage = async (file: File) => {
+    if (!project) {
+      onNotification('プロジェクトが開かれていません。', 'error');
+      return;
+    }
+    try {
+      const content = await readStoryboardPackage(new Uint8Array(await file.arrayBuffer()));
+      if (content.manifest.scenes.length === 0) {
+        onNotification('パッケージにシーンがありません。', 'error');
+        return;
+      }
+      const images = await loadPackageImages(content);
+      const result = importStoryboardPackage(project, content.manifest, { selectedSceneId, characters, images });
+
+      // 区切りの絵を先に保存する。保存できなかった絵は区切りに直接持たせる（エディタ側と同じ扱い）
+      const projectStorageId = project.id || 'default';
+      const failed = new Map<string, typeof result.imageWrites[number]>();
+      for (const write of result.imageWrites) {
+        const saved = await saveStoryPanelAsset(projectStorageId, write.scriptId, write.segmentId, write.image);
+        if (!saved) failed.set(`${write.scriptId}/${write.segmentId}`, write);
+      }
+      const updatedProject: Project = failed.size === 0 ? result.project : {
+        ...result.project,
+        scenes: result.project.scenes.map(scene => ({
+          ...scene,
+          scripts: scene.scripts.map(script => ({
+            ...script,
+            storySegments: script.storySegments?.map(segment => {
+              const write = failed.get(`${script.id}/${segment.id}`);
+              return write ? { ...segment, imageRef: undefined, image: write.image } : segment;
+            })
+          }))
+        }))
+      };
+
+      dataManagement.saveData(`voiscripter_project_${project.id}`, JSON.stringify(updatedProject));
+      onProjectUpdate(updatedProject);
+      const firstSceneId = result.scenes[0]?.sceneId;
+      if (firstSceneId) onSelectedSceneIdUpdate(firstSceneId);
+      onNotification(summarizeStoryboardImport(result), 'success');
+    } catch (error) {
+      if (error instanceof StoryboardPackageError) {
+        // 形式違いなど、利用者に伝えれば足りるもの
+        onNotification(error.message, 'error');
+        return;
+      }
+      console.error('絵コンテのパッケージのインポートエラー:', error);
+      onNotification('絵コンテのパッケージを読み込めませんでした。', 'error');
+    }
+  };
+
   // プロジェクトのJSONエクスポート
   const handleExportProjectJson = () => {
     const json = JSON.stringify(project, null, 2);
@@ -980,6 +1042,7 @@ export const useExportImport = (
     handleImportCSV,
     handleImportCharacterCSV,
     handleImportJson,
+    handleImportStoryboardPackage,
     handleExportProjectJson,
     handleExportSceneCSV,
     handleExportPresetSeparator

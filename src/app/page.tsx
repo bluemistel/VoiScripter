@@ -709,6 +709,7 @@ export default function Home() {
         onImportCSV={exportImport.handleImportCSV}
         onImportCharacterCSV={exportImport.handleImportCharacterCSV}
         onImportJson={exportImport.handleImportJson}
+        onImportStoryboardPackage={exportImport.handleImportStoryboardPackage}
         isDarkMode={theme.isDarkMode}
         saveDirectory={settings.saveDirectory}
         onSaveDirectoryChange={handleSaveDirectoryChange}
