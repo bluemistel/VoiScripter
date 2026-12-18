@@ -30,6 +30,15 @@ import DialogHeader from '@/components/common/DialogHeader';
 import Button from '@/components/common/Button';
 import type { BubbleTheme } from '@/hooks/useSettings';
 import {
+  STORY_PANEL_TOP,
+  STORY_READING_LINE_RATIO,
+  SCROLL_KEYS,
+  findBlockIndexAtReadingLine,
+  findSegmentPositionForBlockIndex,
+  getJumpScrollY,
+  getStoryReadingLineY
+} from '@/utils/storySegmentSelection';
+import {
   ArrowUpIcon,
   ArrowDownIcon,
   ArrowUturnLeftIcon,
@@ -1399,49 +1408,181 @@ export default function ScriptEditor({
     return () => clearTimeout(timer);
   }, [script.blocks, orderedSegments, calculateSegmentHeights, isStoryPanelOpen]);
 
+  // ---- ストーリーパネルに表示する区切り（カット）の選び方 ----
+  // 「最後にユーザーが操作した方」で決める（utils/storySegmentSelection.ts の説明を参照）。
+  // - scroll: 台本をスクロールした（判定ラインの位置にあるブロック）
+  // - focus: ブロックの選択・移動・追加・削除・入力をした（フォーカス中のブロック）
+  // ブロックの追加や入力でアプリ・ブラウザが自動でスクロールしても、ユーザーのスクロールとは扱わない。
+  const storySelectionSourceRef = useRef<'scroll' | 'focus'>('scroll');
+  const [focusedStoryBlockId, setFocusedStoryBlockId] = useState<string | null>(null);
+  // ユーザーのスクロール操作（ホイール・スクロールキー・スクロールバーのドラッグ）の直後だけ scroll として扱う
+  const userScrollIntentUntilRef = useRef(0);
+  const isDraggingScrollbarRef = useRef(false);
+
+  const showSegmentAt = useCallback((blockIndex: number) => {
+    const position = findSegmentPositionForBlockIndex(
+      orderedSegments.map(segment => getAnchorIndex(segment.anchorBlockId)),
+      blockIndex
+    );
+    const segment = position >= 0 ? orderedSegments[position] : null;
+    setActiveSegmentId(segment?.id ?? null);
+    setCurrentDisplayedSegmentId(segment?.id ?? null);
+  }, [orderedSegments, getAnchorIndex]);
+
+  const updateStorySegmentFromScroll = useCallback(() => {
+    const blockTops = script.blocks.map((_, index) => {
+      const element = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
+      return element ? element.getBoundingClientRect().top : null;
+    });
+    showSegmentAt(findBlockIndexAtReadingLine(blockTops, getStoryReadingLineY(window.innerHeight)));
+  }, [script.blocks, showSegmentAt]);
+
+  const updateStorySegmentFromFocus = useCallback(() => {
+    const index = focusedStoryBlockId ? script.blocks.findIndex(block => block.id === focusedStoryBlockId) : -1;
+    if (index < 0) {
+      // フォーカス中のブロックが消えた（削除・シーン切り替え）ときはスクロール位置で決める
+      storySelectionSourceRef.current = 'scroll';
+      updateStorySegmentFromScroll();
+      return;
+    }
+    showSegmentAt(index);
+  }, [focusedStoryBlockId, script.blocks, showSegmentAt, updateStorySegmentFromScroll]);
+
+  // 台本の内容・区切り・フォーカスが変わったら、今の基準で選び直す（ブロックの上下移動・追加・削除もここで反映される）
   useEffect(() => {
     if (!isStoryPanelOpen) {
       setActiveSegmentId(null);
       setCurrentDisplayedSegmentId(null);
       return;
     }
-    
-    const handleScroll = () => {
-      if (script.blocks.length === 0) {
-        const firstSegment = orderedSegments[0];
-        setActiveSegmentId(firstSegment?.id ?? null);
-        setCurrentDisplayedSegmentId(firstSegment?.id ?? null);
+    if (script.blocks.length === 0) {
+      const firstSegment = orderedSegments[0];
+      setActiveSegmentId(firstSegment?.id ?? null);
+      setCurrentDisplayedSegmentId(firstSegment?.id ?? null);
+      return;
+    }
+    if (storySelectionSourceRef.current === 'focus') {
+      updateStorySegmentFromFocus();
+    } else {
+      updateStorySegmentFromScroll();
+    }
+  }, [isStoryPanelOpen, orderedSegments, script.blocks, updateStorySegmentFromFocus, updateStorySegmentFromScroll]);
+
+  // パネルを開いたとき、すでにブロックにフォーカスがあればそのブロックを基準にする
+  useEffect(() => {
+    if (!isStoryPanelOpen) return;
+    const blockElement = (document.activeElement as HTMLElement | null)?.closest('[data-block-index]');
+    const index = blockElement ? Number(blockElement.getAttribute('data-block-index')) : -1;
+    const block = index >= 0 ? script.blocks[index] : undefined;
+    if (block) {
+      storySelectionSourceRef.current = 'focus';
+      setFocusedStoryBlockId(block.id);
+    }
+    // パネルを開いたときだけ調べる
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isStoryPanelOpen]);
+
+  // ユーザー操作の監視（どちらを基準にするかを切り替える）
+  useEffect(() => {
+    if (!isStoryPanelOpen) return;
+    const isEditable = (target: EventTarget | null) => {
+      const element = target as HTMLElement | null;
+      return !!element && (element.tagName === 'TEXTAREA' || element.tagName === 'INPUT' || element.isContentEditable);
+    };
+    const blockIdFromTarget = (target: EventTarget | null): string | null => {
+      const element = (target as HTMLElement | null)?.closest?.('[data-block-index]');
+      if (!element) return null;
+      const block = script.blocks[Number(element.getAttribute('data-block-index'))];
+      return block?.id ?? null;
+    };
+    const markUserScroll = (durationMs: number) => {
+      userScrollIntentUntilRef.current = Date.now() + durationMs;
+    };
+
+    const handleWheel = () => markUserScroll(800);
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (isEditable(event.target)) {
+        // 入力欄でのキー操作（文字入力・カーソル移動・ブロックの上下移動）はフォーカス中のブロックを基準にする
+        const blockId = blockIdFromTarget(event.target);
+        if (blockId) {
+          storySelectionSourceRef.current = 'focus';
+          setFocusedStoryBlockId(blockId);
+          if (blockId === focusedStoryBlockId) updateStorySegmentFromFocus();
+        }
         return;
       }
-      const threshold = Math.round(window.innerHeight * 0.25);
-      const nearBottom =
-        window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 8;
-      let currentIndex = 0;
-      if (nearBottom) {
-        currentIndex = script.blocks.length - 1;
-      } else {
-        script.blocks.forEach((_, index) => {
-          const element = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
-          if (!element) return;
-          const rect = element.getBoundingClientRect();
-          if (rect.top <= threshold) {
-            currentIndex = index;
-          }
-        });
+      if (SCROLL_KEYS.has(event.key)) markUserScroll(800);
+    };
+    const handlePointerDown = (event: PointerEvent) => {
+      // ページのスクロールバー（ドキュメントの右端）を掴んだとき
+      if (event.target === document.documentElement || event.clientX >= document.documentElement.clientWidth) {
+        isDraggingScrollbarRef.current = true;
+        return;
       }
-      const active =
-        [...orderedSegments]
-          .reverse()
-          .find(segment => getAnchorIndex(segment.anchorBlockId) <= currentIndex) ?? orderedSegments[0];
-      setActiveSegmentId(active?.id ?? null);
-      setCurrentDisplayedSegmentId(active?.id ?? null);
+      const blockId = blockIdFromTarget(event.target);
+      if (blockId) {
+        storySelectionSourceRef.current = 'focus';
+        setFocusedStoryBlockId(blockId);
+        if (blockId === focusedStoryBlockId) updateStorySegmentFromFocus();
+      }
     };
-    handleScroll();
+    const handlePointerUp = () => {
+      if (isDraggingScrollbarRef.current) {
+        isDraggingScrollbarRef.current = false;
+        markUserScroll(300);
+      }
+    };
+    const handleFocusIn = (event: FocusEvent) => {
+      const blockId = blockIdFromTarget(event.target);
+      if (!blockId) return;
+      storySelectionSourceRef.current = 'focus';
+      setFocusedStoryBlockId(blockId);
+    };
+    const handleScroll = () => {
+      const isUserScroll = isDraggingScrollbarRef.current || Date.now() < userScrollIntentUntilRef.current;
+      if (!isUserScroll) return;
+      storySelectionSourceRef.current = 'scroll';
+      updateStorySegmentFromScroll();
+    };
+    const handleResize = () => {
+      if (storySelectionSourceRef.current === 'scroll') updateStorySegmentFromScroll();
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: true });
+    window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('pointerdown', handlePointerDown, true);
+    window.addEventListener('pointerup', handlePointerUp, true);
+    window.addEventListener('focusin', handleFocusIn);
     window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', handleResize);
     return () => {
+      window.removeEventListener('wheel', handleWheel);
+      window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('pointerdown', handlePointerDown, true);
+      window.removeEventListener('pointerup', handlePointerUp, true);
+      window.removeEventListener('focusin', handleFocusIn);
       window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', handleResize);
     };
-  }, [isStoryPanelOpen, orderedSegments, script.blocks, getAnchorIndex]);
+  }, [isStoryPanelOpen, script.blocks, focusedStoryBlockId, updateStorySegmentFromFocus, updateStorySegmentFromScroll]);
+
+  /**
+   * パネルから区切りへジャンプする。区切りの anchor のブロックを判定ラインに合わせてスクロールし、
+   * そのブロックにフォーカスを移す（以降はフォーカス中のブロックを基準に選ばれる）。
+   */
+  const jumpToSegment = useCallback((segment: StorySeparatorSegment) => {
+    const index = Math.min(getAnchorIndex(segment.anchorBlockId), script.blocks.length - 1);
+    const block = script.blocks[index];
+    if (!block) return;
+    const element = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
+    if (element) {
+      const top = element.getBoundingClientRect().top + window.scrollY;
+      window.scrollTo({ top: getJumpScrollY(top, getStoryReadingLineY(window.innerHeight)), behavior: 'smooth' });
+    }
+    storySelectionSourceRef.current = 'focus';
+    setFocusedStoryBlockId(block.id);
+    textareaRefs.current[index]?.focus({ preventScroll: true });
+  }, [getAnchorIndex, script.blocks, textareaRefs]);
 
   const handleConfirmDeleteSegment = () => {
     if (segmentToDelete) {
@@ -2421,11 +2562,7 @@ export default function ScriptEditor({
                                 transform: 'translateX(-50%)',
                                 zIndex: 1,
                               }}
-                              onClick={() => {
-                                const anchorIndex = getAnchorIndex(prevSegment.anchorBlockId);
-                                const el = document.querySelector(`[data-block-index="${anchorIndex}"]`) as HTMLElement | null;
-                                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              }}
+                              onClick={() => jumpToSegment(prevSegment)}
                             >
                               <img src={prevImage.dataUrl} alt={prevImage.name} className="w-full object-cover" style={{ height: `${imageHeight * 0.85}px` }} />
                             </div>
@@ -2498,11 +2635,7 @@ export default function ScriptEditor({
                                 transform: 'translateX(-50%)',
                                 zIndex: 1,
                               }}
-                              onClick={() => {
-                                const anchorIndex = getAnchorIndex(nextSegment.anchorBlockId);
-                                const el = document.querySelector(`[data-block-index="${anchorIndex}"]`) as HTMLElement | null;
-                                if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                              }}
+                              onClick={() => jumpToSegment(nextSegment)}
                             >
                               <img src={nextImage.dataUrl} alt={nextImage.name} className="w-full object-cover" style={{ height: `${imageHeight * 0.85}px` }} />
                             </div>
@@ -2798,6 +2931,11 @@ export default function ScriptEditor({
                   </DragOverlay>
                 </DndContext>
               </div>
+              {/* ストーリーパネルを開いている間は、最後のブロックまで判定ラインに届くよう台本の下に余白を足す
+                  （短い台本でもスクロールで区切りを1つずつ切り替えられるようにする） */}
+              {isStoryPanelOpen && (
+                <div aria-hidden="true" style={{ height: `calc((100vh - ${STORY_PANEL_TOP}px) * ${1 - STORY_READING_LINE_RATIO})` }} />
+              )}
             </div>
           </div>
         )}
