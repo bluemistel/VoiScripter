@@ -259,18 +259,16 @@ describe('matchLinesToBlocks', () => {
 });
 
 describe('importStoryboardPackage', () => {
-  it('voiScripterSceneId と blockId で既存のシーンに区切りと絵を足す（台本は変えない）', () => {
+  it('voiScripterSceneId と blockId で既存のシーンに差し込み、区切りをカットの分だけにする（台本は変えない）', () => {
     const project = makeProject();
-    const result = importStoryboardPackage(project, linkedManifest(), {
-      selectedSceneId: 'scene-b', characters, images: fakeImages(), generateId
-    });
+    const result = importStoryboardPackage(project, linkedManifest(), { characters, images: fakeImages(), generateId });
     const script = result.project.scenes[0].scripts[0];
     expect(result.project.scenes).toHaveLength(2);
     expect(script.blocks).toEqual(project.scenes[0].scripts[0].blocks);
 
-    // カット1は先頭のブロック → 冒頭の区切りに絵を置く。カット2は b3、カット3は DIALOGUE から b4
+    // カット1は先頭のブロック b1（以前の冒頭の区切り seg-head を使い回す）。カット2は b3、カット3は DIALOGUE から b4
     const segs = script.storySegments!;
-    expect(segs.map(s => [s.anchorBlockId, s.label])).toEqual([[null, 'C1'], ['b3', 'C2'], ['b4', 'C3']]);
+    expect(segs.map(s => [s.anchorBlockId, s.label])).toEqual([['b1', 'C1'], ['b3', 'C2'], ['b4', 'C3']]);
     expect(segs[0].id).toBe('seg-head');
     expect(segs[0].imageRef).toEqual({ assetId: 'asset_1', name: 'S01_C001.png' });
     expect(segs[1].imageRef).toEqual({ assetId: 'asset_2', name: 'S01_C002.png' });
@@ -279,40 +277,48 @@ describe('importStoryboardPackage', () => {
       ['script-a', 'seg-head', 'asset_1'],
       ['script-a', segs[1].id, 'asset_2']
     ]);
-    expect(result.scenes[0]).toMatchObject({ target: 'matched', sceneId: 'scene-a', segmentsAdded: 2, segmentsUpdated: 1, skippedCuts: [], imagesPlaced: 2 });
+    expect(result.scenes[0]).toMatchObject({ target: 'matched', sceneId: 'scene-a', segmentsAdded: 2, segmentsUpdated: 1, segmentsRemoved: 0, skippedCuts: [], imagesPlaced: 2 });
     // 元のプロジェクトは書き換えない
     expect(project.scenes[0].scripts[0].storySegments).toEqual([{ id: 'seg-head', anchorBlockId: null }]);
   });
 
-  it('同じブロックに区切りがあれば、絵だけ置き換える（ラベルは残す）', () => {
+  it('カットに対応しない既存の区切りは消し、同じブロックの区切りは使い回してラベルと絵を置き換える', () => {
     const project = makeProject();
-    project.scenes[0].scripts[0].storySegments!.push({ id: 'seg-old', anchorBlockId: 'b3', label: '既存ラベル', imageRef: { assetId: 'old' } });
-    const result = importStoryboardPackage(project, linkedManifest(), { selectedSceneId: null, characters, images: fakeImages(), generateId });
-    const seg = result.project.scenes[0].scripts[0].storySegments!.find(s => s.id === 'seg-old')!;
-    expect(seg).toMatchObject({ anchorBlockId: 'b3', label: '既存ラベル', imageRef: { assetId: 'asset_2' } });
-    expect(result.scenes[0].segmentsAdded).toBe(1); // C3 だけ
+    project.scenes[0].scripts[0].storySegments = [
+      { id: 'seg-old', anchorBlockId: 'b3', label: '既存ラベル', imageRef: { assetId: 'old' } },
+      { id: 'seg-extra', anchorBlockId: 'b2', label: 'カットにない区切り' }
+    ];
+    const result = importStoryboardPackage(project, linkedManifest(), { characters, images: fakeImages(), generateId });
+    const segs = result.project.scenes[0].scripts[0].storySegments!;
+    expect(segs.find(s => s.id === 'seg-old')).toMatchObject({ anchorBlockId: 'b3', label: 'C2', imageRef: { assetId: 'asset_2' } });
+    expect(segs.some(s => s.id === 'seg-extra')).toBe(false);
+    expect(segs).toHaveLength(3);
+    expect(result.scenes[0]).toMatchObject({ segmentsAdded: 2, segmentsUpdated: 1, segmentsRemoved: 1 });
+    expect(summarizeStoryboardImport(result)).toContain('削除1件');
   });
 
-  it('ID が合わなくても、今開いている台本と本文が合えばそこに差し込む', () => {
+  it('ID が合わなくても、名前が同じで本文が合うシーンに差し込む（開いているシーンには左右されない）', () => {
     const manifest = linkedManifest();
     manifest.scenes[0].voiScripterSceneId = 'unknown-scene';
     manifest.scenes[0].lines.forEach(l => { l.blockId = undefined; });
-    const result = importStoryboardPackage(makeProject(), manifest, { selectedSceneId: 'scene-a', characters, images: fakeImages(), generateId });
-    expect(result.scenes[0]).toMatchObject({ target: 'current', sceneId: 'scene-a', unmatchedLines: 0 });
-    expect(result.project.scenes[0].scripts[0].storySegments!.map(s => s.anchorBlockId)).toEqual([null, 'b3', 'b4']);
+    const result = importStoryboardPackage(makeProject(), manifest, { characters, images: fakeImages(), generateId });
+    expect(result.scenes[0]).toMatchObject({ target: 'named', sceneId: 'scene-a', unmatchedLines: 0 });
+    expect(result.project.scenes[0].scripts[0].storySegments!.map(s => s.anchorBlockId)).toEqual(['b1', 'b3', 'b4']);
   });
 
-  it('今開いている台本と合わなければ、新しいシーンを作って台本も作る', () => {
+  it('対応するシーンがなければ新しいシーンを作って台本も作る。読み直すとそのシーンを更新する', () => {
     const manifest = linkedManifest();
     manifest.scenes[0].voiScripterSceneId = undefined;
+    manifest.scenes[0].name = '第3幕';
     manifest.scenes[0].lines.push({ kind: 'dialogue', speaker: '知らない人', text: 'はじめまして' });
     const project = makeProject();
-    const result = importStoryboardPackage(project, manifest, { selectedSceneId: 'scene-b', characters, images: fakeImages(), generateId });
+    const result = importStoryboardPackage(project, manifest, { characters, images: fakeImages(), generateId });
 
     expect(result.project.scenes).toHaveLength(3);
-    expect(result.project.scenes[1]).toEqual(project.scenes[1]); // 開いていた台本は変えない
+    expect(result.project.scenes[0]).toEqual(project.scenes[0]);
+    expect(result.project.scenes[1]).toEqual(project.scenes[1]);
     const created = result.project.scenes[2];
-    expect(created.name).toBe('第1幕 (1)'); // 同名のシーンがあるので番号を付ける
+    expect(created.name).toBe('第3幕');
     const script = created.scripts[0];
     expect(script.blocks.map(b => [b.characterId, b.text])).toEqual([
       ['', '放課後の屋上'],
@@ -321,28 +327,50 @@ describe('importStoryboardPackage', () => {
       ['c-hana', '帰りにパン屋に寄ろう'],
       ['', '【知らない人】はじめまして']
     ]);
+    // 区切りはカットの分だけ（冒頭の空の区切りは作らない）
     expect(script.storySegments!.map(s => [s.anchorBlockId, s.label])).toEqual([
-      [null, 'C1'], [script.blocks[2].id, 'C2'], [script.blocks[3].id, 'C3']
+      [script.blocks[0].id, 'C1'], [script.blocks[2].id, 'C2'], [script.blocks[3].id, 'C3']
     ]);
     expect(result.scenes[0]).toMatchObject({ target: 'created', createdBlocks: true });
     expect(result.imageWrites.every(w => w.scriptId === script.id)).toBe(true);
 
-    // 同じパッケージを作ったシーンを開いたまま読み直すと、シーンを増やさず区切りを更新する
-    const again = importStoryboardPackage(result.project, manifest, { selectedSceneId: created.id, characters, images: fakeImages(), generateId });
+    const again = importStoryboardPackage(result.project, manifest, { characters, images: fakeImages(), generateId });
     expect(again.project.scenes).toHaveLength(3);
-    expect(again.scenes[0]).toMatchObject({ target: 'current', sceneId: created.id, unmatchedLines: 0, segmentsAdded: 0, segmentsUpdated: 3 });
+    expect(again.scenes[0]).toMatchObject({ target: 'named', sceneId: created.id, unmatchedLines: 0, segmentsAdded: 0, segmentsUpdated: 3 });
   });
 
-  it('今開いている台本が空なら、そこに台本を作る', () => {
-    const project = makeProject();
-    project.scenes[1].scripts[0].blocks = [block('empty', '', '')];
+  it('同名のシーンがあっても本文が合わなければ、番号を付けた新しいシーンを作る', () => {
     const manifest = linkedManifest();
     manifest.scenes[0].voiScripterSceneId = undefined;
-    const result = importStoryboardPackage(project, manifest, { selectedSceneId: 'scene-b', characters, generateId });
-    expect(result.scenes[0]).toMatchObject({ target: 'current', sceneId: 'scene-b', createdBlocks: true });
-    expect(result.project.scenes[1].scripts[0].blocks).toHaveLength(4);
-    // 既存の冒頭の区切りはラベルを残す
-    expect(result.project.scenes[1].scripts[0].storySegments![0]).toMatchObject({ id: 'seg-b', label: '既存' });
+    manifest.scenes[0].name = '第2幕';
+    const result = importStoryboardPackage(makeProject(), manifest, { characters, images: fakeImages(), generateId });
+    expect(result.scenes[0].target).toBe('created');
+    expect(result.project.scenes[2].name).toBe('第2幕 (1)');
+  });
+
+  it('空の台本のシーンが1つだけのプロジェクトなら、そこに台本を作る', () => {
+    const project: Project = {
+      id: 'proj-new', name: '新しい作品',
+      scenes: [{ id: 'scene-new', name: '新しいシーン', scripts: [{ id: 'script-new', title: '新しいシーン', characters: [], blocks: [block('empty', '', '')], storySegments: [] }] }]
+    };
+    const manifest = linkedManifest();
+    manifest.scenes[0].voiScripterSceneId = undefined;
+    const result = importStoryboardPackage(project, manifest, { characters, generateId });
+    expect(result.scenes[0]).toMatchObject({ target: 'empty', sceneId: 'scene-new', createdBlocks: true });
+    expect(result.project.scenes).toHaveLength(1);
+    expect(result.project.scenes[0].scripts[0].blocks).toHaveLength(4);
+  });
+
+  it('パッケージの全シーンを取り込む', () => {
+    const manifest = linkedManifest();
+    manifest.scenes.push({
+      name: '第2幕', voiScripterSceneId: 'scene-b', script: 'S02_script.csv',
+      lines: [{ kind: 'dialogue', speaker: 'ソラ', text: 'まったく別の話', blockId: 'x1' }],
+      cuts: [{ number: 4, firstLine: 0, lines: [0], image: null, durationMs: 0, action: '', dialogue: '' }]
+    });
+    const result = importStoryboardPackage(makeProject(), manifest, { characters, images: fakeImages(), generateId });
+    expect(result.scenes.map(r => [r.sceneId, r.target])).toEqual([['scene-a', 'matched'], ['scene-b', 'matched']]);
+    expect(result.project.scenes[1].scripts[0].storySegments!.map(s => [s.anchorBlockId, s.label])).toEqual([['x1', 'C4']]);
   });
 
   it('台本に見つからないカットは飛ばして数え、無い絵も数える', () => {
@@ -350,7 +378,7 @@ describe('importStoryboardPackage', () => {
     manifest.scenes[0].cuts.push({ number: 9, firstLine: null, lines: [], image: null, durationMs: 0, action: '', dialogue: 'ソラ「台本にない台詞」' });
     const images = fakeImages();
     images.delete('images/S01_C002.png');
-    const result = importStoryboardPackage(makeProject(), manifest, { selectedSceneId: null, characters, images, generateId });
+    const result = importStoryboardPackage(makeProject(), manifest, { characters, images, generateId });
     expect(result.scenes[0].skippedCuts).toEqual([9]);
     expect(result.scenes[0].imagesMissing).toBe(1);
     expect(summarizeStoryboardImport(result)).toContain('飛ばしたカット1件');

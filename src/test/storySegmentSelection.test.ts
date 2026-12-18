@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   STORY_PANEL_TOP,
-  findBlockIndexAtReadingLine,
+  findLastIndexAtReadingLine,
   findSegmentPositionForBlockIndex,
   getJumpScrollY,
   getStoryReadingLineY
@@ -17,25 +17,25 @@ describe('getStoryReadingLineY', () => {
   });
 });
 
-describe('findBlockIndexAtReadingLine', () => {
+describe('findLastIndexAtReadingLine', () => {
   it('上端が判定ライン以上にある最後のブロック', () => {
-    expect(findBlockIndexAtReadingLine([-300, -100, 150, 400], 200)).toBe(2);
+    expect(findLastIndexAtReadingLine([-300, -100, 150, 400], 200)).toBe(2);
   });
 
   it('上端がちょうど判定ラインのブロックは含める', () => {
-    expect(findBlockIndexAtReadingLine([100, 200, 300], 200)).toBe(1);
+    expect(findLastIndexAtReadingLine([100, 200, 300], 200)).toBe(1);
   });
 
   it('どのブロックも届いていなければ 0（台本の先頭）', () => {
-    expect(findBlockIndexAtReadingLine([300, 500], 200)).toBe(0);
+    expect(findLastIndexAtReadingLine([300, 500], 200)).toBe(0);
   });
 
   it('要素が見つからないブロックは飛ばす', () => {
-    expect(findBlockIndexAtReadingLine([100, null, 150, null], 200)).toBe(2);
+    expect(findLastIndexAtReadingLine([100, null, 150, null], 200)).toBe(2);
   });
 
   it('最下部に着いても、判定ラインに届いていないブロックは選ばない（まとめて最後へ跳ばない）', () => {
-    expect(findBlockIndexAtReadingLine([-500, 120, 260, 330, 400], 200)).toBe(1);
+    expect(findLastIndexAtReadingLine([-500, 120, 260, 330, 400], 200)).toBe(1);
   });
 });
 
@@ -60,12 +60,12 @@ describe('findSegmentPositionForBlockIndex', () => {
 });
 
 describe('getJumpScrollY', () => {
-  it('ブロックの上端が判定ラインの少し上に来る位置（ジャンプ直後のスクロール判定でも同じブロックが選ばれる）', () => {
+  it('区切りの線が判定ラインの少し上に来る位置（ジャンプ直後のスクロール判定でも同じ区切りが選ばれる）', () => {
     const readingLine = 264;
     const scrollY = getJumpScrollY(1500, readingLine);
     const topOnScreen = 1500 - scrollY;
     expect(topOnScreen).toBeLessThanOrEqual(readingLine);
-    expect(findBlockIndexAtReadingLine([topOnScreen - 100, topOnScreen, topOnScreen + 120], readingLine)).toBe(1);
+    expect(findLastIndexAtReadingLine([topOnScreen - 100, topOnScreen, topOnScreen + 120], readingLine)).toBe(1);
   });
 
   it('ページの先頭より上にはスクロールしない', () => {

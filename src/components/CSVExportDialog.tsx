@@ -25,6 +25,8 @@ interface CSVExportDialogProps {
   selectedSceneId: string | null;
   onExportSceneCSV: (sceneIds: string[], exportType: 'full' | 'serif-only', includeTogaki: boolean, selectedOnly: boolean, fileFormat?: 'csv' | 'txt', includeUserPreset?: boolean) => void;
   onExportProjectJson: () => void;
+  /** VoiScripterBoard との共用ファイル（.vsbx）を書き出す */
+  onExportStoryboardPackage: () => void;
   onExportPresetSeparator: (separator: string, includeTogaki: boolean, selectedOnly: boolean, fileFormat: 'csv' | 'txt', useGroupExport: boolean, selectedGroups: string[], useSceneExport: boolean, sceneIds: string[]) => void;
   project: any; // プロジェクトデータ
   groupCredits: GroupCredits;
@@ -32,7 +34,7 @@ interface CSVExportDialogProps {
 }
 
 type ContentType = 'full' | 'serif-only' | 'clipboard';
-type ExportTab = 'script' | 'backup' | 'credit';
+type ExportTab = 'script' | 'vsb' | 'backup' | 'credit';
 
 /** 区切り文字の候補 */
 const SEPARATOR_CANDIDATES = ['＞', '：', '＝', '／'];
@@ -116,6 +118,7 @@ export default function CSVExportDialog({
   selectedSceneId,
   onExportSceneCSV,
   onExportProjectJson,
+  onExportStoryboardPackage,
   onExportPresetSeparator,
   project,
   groupCredits,
@@ -593,6 +596,25 @@ export default function CSVExportDialog({
     </>
   );
 
+  // VoiScripterBoard との連携（共用ファイル .vsbx の書き出し。全シーンをそのまま書き出す）
+  const renderVsbTab = () => (
+    <div className="p-5 overflow-y-auto">
+      <p className="text-[12.5px] leading-[1.8] text-fg">
+        VoiScripterBoard との共用ファイル（.vsbx）を書き出します。VoiScripterBoard から .vsbx ファイルを読み込むと、VoiScripter の台本の内容とストーリーパネルの内容を共用できます。
+      </p>
+      <p className="text-[11px] leading-[1.7] text-fg-sub mt-2">
+        プロジェクトのすべてのシーンを書き出します。
+      </p>
+      <button
+        type="button"
+        onClick={() => { onExportStoryboardPackage(); handleClose(); }}
+        className={`${buttonClass('primary')} w-full mt-5 py-3 text-sm`}
+      >
+        エクスポート
+      </button>
+    </div>
+  );
+
   const renderBackupTab = () => (
     <div className="p-5 overflow-y-auto">
       <div className="grid grid-cols-2 gap-2 mb-4">
@@ -630,10 +652,11 @@ export default function CSVExportDialog({
       panelClassName={`w-full ${activeTab === 'script' ? 'max-w-[960px] md:h-[min(760px,90vh)]' : 'max-w-md'} max-h-[90vh] overflow-hidden flex flex-col`}
       overlayClassName="p-4"
     >
-      {/* タブ行（台本 / バックアップ / クレジット）＋閉じる */}
+      {/* タブ行（台本 / VSB連携 / バックアップ / クレジット）＋閉じる */}
       <TabBar<ExportTab>
         items={[
           { id: 'script', label: '台本' },
+          { id: 'vsb', label: 'VSB連携' },
           { id: 'backup', label: 'バックアップ' },
           { id: 'credit', label: 'クレジット' }
         ]}
@@ -644,6 +667,7 @@ export default function CSVExportDialog({
       />
 
       {activeTab === 'script' && renderScriptTab()}
+      {activeTab === 'vsb' && renderVsbTab()}
       {activeTab === 'backup' && renderBackupTab()}
       {activeTab === 'credit' && (
         <div className="p-5 overflow-y-auto">

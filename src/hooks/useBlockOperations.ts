@@ -1,5 +1,6 @@
 import { Project, ScriptBlock, Character } from '@/types';
 import { createScriptBlock } from '@/utils/blockFactory';
+import { reanchorSegmentsAfterRemoval } from '@/utils/storySegments';
 
 export interface BlockOperationsHook {
   handleAddBlock: (project: Project, selectedSceneId: string | null, characters: Character[]) => Project;
@@ -62,7 +63,9 @@ export const useBlockOperations = (): BlockOperationsHook => {
               ...scene,
               scripts: scene.scripts.map(script => ({
                 ...script,
-                blocks: script.blocks.filter(block => block.id !== blockId)
+                blocks: script.blocks.filter(block => block.id !== blockId),
+                // 削除したブロックの区切りは次のブロックへ移す（移せなければ区切りも削除）
+                storySegments: reanchorSegmentsAfterRemoval(script.storySegments, script.blocks, new Set([blockId]))
               }))
             }
           : scene
@@ -82,7 +85,8 @@ export const useBlockOperations = (): BlockOperationsHook => {
               ...scene,
               scripts: scene.scripts.map(script => ({
                 ...script,
-                blocks: script.blocks.filter(block => !idSet.has(block.id))
+                blocks: script.blocks.filter(block => !idSet.has(block.id)),
+                storySegments: reanchorSegmentsAfterRemoval(script.storySegments, script.blocks, idSet)
               }))
             }
           : scene
@@ -327,7 +331,15 @@ export const useBlockOperations = (): BlockOperationsHook => {
       ...project,
       scenes: project.scenes.map(scene => {
         if (scene.id === fromSceneId) {
-          return { ...scene, scripts: scene.scripts.map(script => ({ ...script, blocks: remainingBlocks })) };
+          return {
+            ...scene,
+            scripts: scene.scripts.map(script => ({
+              ...script,
+              blocks: remainingBlocks,
+              // 移動元に残る区切りを付け替える（移動したブロックの区切りは移動先へは持って行かない）
+              storySegments: reanchorSegmentsAfterRemoval(script.storySegments, script.blocks, idSet)
+            }))
+          };
         }
         if (scene.id === toSceneId) {
           return {

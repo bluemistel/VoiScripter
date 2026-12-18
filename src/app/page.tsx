@@ -705,6 +705,7 @@ export default function Home() {
         onExportByGroups={exportImport.handleExportByGroups}
         onExportToClipboard={exportImport.handleExportToClipboard}
         onExportProjectJson={exportImport.handleExportProjectJson}
+        onExportStoryboardPackage={() => { void exportImport.handleExportStoryboardPackage(); }}
         onExportPresetSeparator={exportImport.handleExportPresetSeparator}
         onImportCSV={exportImport.handleImportCSV}
         onImportCharacterCSV={exportImport.handleImportCharacterCSV}
@@ -874,6 +875,7 @@ export default function Home() {
             }}
             enterOnlyBlockAdd={settings.enterOnlyBlockAdd}
             isDarkMode={theme.isDarkMode}
+            storyPanelAnchor={settings.storyPanelAnchor}
             addBlockSpeakerPicker={settings.addBlockSpeakerPicker}
             setRequestSpeakerPicker={(fn) => {
               // ScriptEditorのピッカー起動関数を参照に保存（キーボードショートカットから利用）
@@ -1105,6 +1107,7 @@ export default function Home() {
         onExportSceneCSV={(sceneIds, exportType, includeTogaki, selectedOnly, fileFormat = 'csv', includeUserPreset = false) => {
           exportImport.handleExportSceneCSV(sceneIds, exportType, includeTogaki, selectedOnly, fileFormat, includeUserPreset);
         }}
+        onExportStoryboardPackage={() => { void exportImport.handleExportStoryboardPackage(); }}
         onExportProjectJson={() => {
           exportImport.handleExportProjectJson();
         }}
@@ -1171,6 +1174,8 @@ export default function Home() {
         onStagePanelEnabledChange={settings.handleStagePanelEnabledChange}
         stagePanelSide={settings.stagePanelSide}
         onStagePanelSideChange={settings.handleStagePanelSideChange}
+        storyPanelAnchor={settings.storyPanelAnchor}
+        onStoryPanelAnchorChange={settings.handleStoryPanelAnchorChange}
         showLatestDownloadMenu={appUpdate.isUpdateSkipped}
         onOpenLatestDownload={handleOpenLatestDownload}
         shortcuts={shortcutConfig.shortcuts}

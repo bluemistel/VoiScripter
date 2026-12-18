@@ -229,6 +229,7 @@ interface HeaderProps {
   onExportByGroups: (selectedGroups: string[], exportType: 'full' | 'serif-only', includeTogaki?: boolean, selectedOnly?: boolean, sceneIds?: string[], fileFormat?: 'csv' | 'txt', includeUserPreset?: boolean) => void;
   onExportToClipboard: (serifOnly?: boolean, selectedOnly?: boolean, includeTogaki?: boolean) => void;
   onExportProjectJson: () => void;
+  onExportStoryboardPackage: () => void;
   onExportPresetSeparator: (separator: string, includeTogaki: boolean, selectedOnly: boolean, fileFormat: 'csv' | 'txt', useGroupExport: boolean, selectedGroups: string[], useSceneExport: boolean, sceneIds: string[]) => void;
   onImportCSV: (file: File, options?: { mode: 'append' | 'new'; projectName?: string }) => void;
   onImportCharacterCSV: (file: File) => void;
@@ -326,6 +327,7 @@ export default function Header(props: HeaderProps) {
     onExportByGroups,
     onExportToClipboard,
     onExportProjectJson,
+    onExportStoryboardPackage,
     onImportCSV,
     onImportCharacterCSV,
     onImportJson,
@@ -1095,6 +1097,7 @@ export default function Header(props: HeaderProps) {
         selectedSceneId={selectedSceneId}
         onExportSceneCSV={onExportSceneCSV}
         onExportProjectJson={onExportProjectJson}
+        onExportStoryboardPackage={onExportStoryboardPackage}
         onExportPresetSeparator={onExportPresetSeparator}
         project={project}
         groupCredits={groupCredits}

@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { DataManagementHook } from './useDataManagement';
+import type { StoryPanelAnchor } from '@/utils/storySegmentSelection';
 
 // フキダシの見た目テーマ
 // フキダシのデザイン。旧「クラシック」は「ポップ」に統合した（保存値 'classic' は 'pop' として読み込む）
@@ -30,6 +31,9 @@ export interface SettingsHook {
   handleStagePanelEnabledChange: (enabled: boolean) => void;
   stagePanelSide: 'left' | 'right';
   handleStagePanelSideChange: (side: 'left' | 'right') => void;
+  /** ストーリーパネルの表示枠の位置（上・中・下） */
+  storyPanelAnchor: StoryPanelAnchor;
+  handleStoryPanelAnchorChange: (anchor: StoryPanelAnchor) => void;
 }
 
 export const useSettings = (dataManagement: DataManagementHook): SettingsHook => {
@@ -43,6 +47,7 @@ export const useSettings = (dataManagement: DataManagementHook): SettingsHook =>
   const [bubbleTheme, setBubbleTheme] = useState<BubbleTheme>('pop');
   const [stagePanelEnabled, setStagePanelEnabled] = useState<boolean>(false);
   const [stagePanelSide, setStagePanelSide] = useState<'left' | 'right'>('right');
+  const [storyPanelAnchor, setStoryPanelAnchor] = useState<StoryPanelAnchor>('middle');
 
   // 初回マウント時に設定を読み込み
   useEffect(() => {
@@ -85,6 +90,10 @@ export const useSettings = (dataManagement: DataManagementHook): SettingsHook =>
         const savedStageSide = await dataManagement.loadData('voiscripter_stagePanelSide');
         if (savedStageSide === 'left' || savedStageSide === 'right') {
           setStagePanelSide(savedStageSide);
+        }
+        const savedStoryPanelAnchor = await dataManagement.loadData('voiscripter_storyPanelAnchor');
+        if (savedStoryPanelAnchor === 'top' || savedStoryPanelAnchor === 'middle' || savedStoryPanelAnchor === 'bottom') {
+          setStoryPanelAnchor(savedStoryPanelAnchor);
         }
       }
     };
@@ -132,6 +141,12 @@ export const useSettings = (dataManagement: DataManagementHook): SettingsHook =>
   const handleStagePanelSideChange = (side: 'left' | 'right') => {
     setStagePanelSide(side);
     dataManagement.saveData('voiscripter_stagePanelSide', side);
+  };
+
+  // ストーリーパネルの表示枠の位置
+  const handleStoryPanelAnchorChange = (anchor: StoryPanelAnchor) => {
+    setStoryPanelAnchor(anchor);
+    dataManagement.saveData('voiscripter_storyPanelAnchor', anchor);
   };
 
   // データ保存先変更
@@ -223,6 +238,8 @@ export const useSettings = (dataManagement: DataManagementHook): SettingsHook =>
     stagePanelEnabled,
     handleStagePanelEnabledChange,
     stagePanelSide,
-    handleStagePanelSideChange
+    handleStagePanelSideChange,
+    storyPanelAnchor,
+    handleStoryPanelAnchorChange
   };
 };

@@ -7,25 +7,32 @@
  * どちらの場合も、そのブロックのインデックス以下で一番近い区切りを選ぶ。
  */
 
-/** ストーリーパネルの上端（ヘッダーの高さ）。パネルの配置と判定ラインの計算で共通に使う */
+/**
+ * ストーリーパネルの上端の既定値（ヘッダーの高さ）。
+ * 実際はヘッダー（シーンのタブ行を含む）の下端を測って使い、測れないときだけこの値を使う。
+ */
 export const STORY_PANEL_TOP = 64;
 
 /** 判定ラインの位置（ヘッダーの下から、残りの高さのこの割合の位置） */
 export const STORY_READING_LINE_RATIO = 0.25;
 
-/** 判定ラインの画面上の Y 座標 */
-export const getStoryReadingLineY = (viewportHeight: number): number =>
-  STORY_PANEL_TOP + Math.round((viewportHeight - STORY_PANEL_TOP) * STORY_READING_LINE_RATIO);
+/**
+ * 判定ラインの画面上の Y 座標
+ * @param panelTop ヘッダーの下端（ストーリーパネルの上端）
+ */
+export const getStoryReadingLineY = (viewportHeight: number, panelTop: number = STORY_PANEL_TOP): number =>
+  panelTop + Math.round((viewportHeight - panelTop) * STORY_READING_LINE_RATIO);
 
 /**
- * 判定ラインの位置にあるブロックのインデックス。
- * 上端が判定ライン以上（画面の上側）にある最後のブロックを返す。どのブロックも届いていなければ 0。
- * @param blockTops 各ブロックの上端の画面上の Y 座標（ブロックの順。要素が見つからないブロックは null）
+ * 判定ラインを越えた最後の要素のインデックス。
+ * 位置が判定ライン以上（画面の上側）にある最後の要素を返す。どれも届いていなければ 0。
+ * 区切りの線の位置を渡せば「今の区切り」が、ブロックの上端を渡せば「判定ラインの位置のブロック」が求まる。
+ * @param positions 各要素の画面上の Y 座標（並び順。要素が見つからないものは null）
  */
-export const findBlockIndexAtReadingLine = (blockTops: (number | null)[], readingLineY: number): number => {
+export const findLastIndexAtReadingLine = (positions: (number | null)[], readingLineY: number): number => {
   let current = 0;
-  blockTops.forEach((top, index) => {
-    if (top !== null && top <= readingLineY) current = index;
+  positions.forEach((y, index) => {
+    if (y !== null && y <= readingLineY) current = index;
   });
   return current;
 };
@@ -46,13 +53,23 @@ export const findSegmentPositionForBlockIndex = (orderedAnchorIndices: number[],
 /** ユーザーのスクロール操作とみなすキー（入力欄の外で押されたときだけ） */
 export const SCROLL_KEYS = new Set(['PageUp', 'PageDown', 'Home', 'End', ' ', 'ArrowUp', 'ArrowDown']);
 
-/** ジャンプ先の区切りを判定ラインに合わせるときの、ブロックの上端と判定ラインの間隔 */
-export const JUMP_OFFSET_ABOVE_LINE = 4;
+/** ジャンプ先の区切りの線を判定ラインに合わせるときの、線と判定ラインの間隔 */
+export const JUMP_OFFSET_ABOVE_LINE = 2;
 
 /**
  * 区切りへジャンプするときのスクロール位置。
- * anchor のブロックの上端が判定ラインの少し上に来るようにする（ジャンプ直後のスクロール判定でも同じ区切りが選ばれる）。
- * @param blockTopInDocument ブロックの上端のページ上の Y 座標（getBoundingClientRect().top + scrollY）
+ * 区切りの線が判定ラインの少し上に来るようにする（ジャンプ直後のスクロール判定でも同じ区切りが選ばれる）。
+ * @param lineYInDocument 区切りの線のページ上の Y 座標（getBoundingClientRect() の値 + scrollY）
  */
-export const getJumpScrollY = (blockTopInDocument: number, readingLineY: number): number =>
-  Math.max(0, Math.round(blockTopInDocument - readingLineY + JUMP_OFFSET_ABOVE_LINE));
+export const getJumpScrollY = (lineYInDocument: number, readingLineY: number): number =>
+  Math.max(0, Math.round(lineYInDocument - readingLineY + JUMP_OFFSET_ABOVE_LINE));
+
+/** ストーリーパネルの表示枠の位置（設定の「上・中・下」） */
+export type StoryPanelAnchor = 'top' | 'middle' | 'bottom';
+
+/** 表示枠の位置を、パネルの空き高さに対する割合にする */
+export const STORY_PANEL_ANCHOR_RATIO: Record<StoryPanelAnchor, number> = {
+  top: 0.3,
+  middle: 0.5,
+  bottom: 0.7
+};

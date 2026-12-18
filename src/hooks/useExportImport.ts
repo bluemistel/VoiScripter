@@ -1,7 +1,9 @@
 import { Project, ScriptBlock, Character, MaterialCredit, EmotionSetting } from '@/types';
 import { buildEmptyScript } from '@/utils/scriptDefaults';
 import { DataManagementHook } from './useDataManagement';
-import { saveStoryPanelAsset } from '@/utils/storyPanelAssets';
+import { loadStoryPanelAsset, removeStoryPanelAsset, saveStoryPanelAsset } from '@/utils/storyPanelAssets';
+import { buildStoryboardPackage, dataUrlToBytes, PackageImage, writeStoryboardPackage } from '@/utils/storyboardPackageWriter';
+import packageJson from '../../package.json';
 import {
   importStoryboardPackage,
   loadPackageImages,
@@ -30,6 +32,8 @@ export interface ExportImportHook {
   /** 絵コンテの交換パッケージ（.vsbx）を読み込み、台本と区切り（カットの絵）を取り込む */
   handleImportStoryboardPackage: (file: File) => Promise<void>;
   handleExportProjectJson: () => void;
+  /** VoiScripterBoard との共用ファイル（.vsbx）を書き出す（全シーン） */
+  handleExportStoryboardPackage: () => Promise<void>;
   handleExportSceneCSV: (
     sceneIds: string[],
     exportType: 'full' | 'serif-only',
@@ -49,6 +53,33 @@ export interface ExportImportHook {
     sceneIds: string[]
   ) => Promise<void>;
 }
+
+/**
+ * 区切りの絵を .vsbx に入れる形にする。PNG と JPEG はそのまま、それ以外（WebP など）は PNG に変換する
+ * （VoiScripterBoard で読める形式にそろえるため）。読めない絵は null。
+ */
+const toPackageImage = async (dataUrl: string): Promise<PackageImage | null> => {
+  const decoded = dataUrlToBytes(dataUrl);
+  if (!decoded) return null;
+  if (decoded.mime === 'image/png') return { bytes: decoded.bytes, extension: 'png' };
+  if (decoded.mime === 'image/jpeg' || decoded.mime === 'image/jpg') return { bytes: decoded.bytes, extension: 'jpg' };
+  const png = await new Promise<string | null>(resolve => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const context = canvas.getContext('2d');
+      if (!context) { resolve(null); return; }
+      context.drawImage(img, 0, 0);
+      resolve(canvas.toDataURL('image/png'));
+    };
+    img.onerror = () => resolve(null);
+    img.src = dataUrl;
+  });
+  const converted = png ? dataUrlToBytes(png) : null;
+  return converted ? { bytes: converted.bytes, extension: 'png' } : null;
+};
 
 export const useExportImport = (
   project: Project,
@@ -810,10 +841,21 @@ export const useExportImport = (
         return;
       }
       const images = await loadPackageImages(content);
-      const result = importStoryboardPackage(project, content.manifest, { selectedSceneId, characters, images });
+      const result = importStoryboardPackage(project, content.manifest, { characters, images });
 
       // 区切りの絵を先に保存する。保存できなかった絵は区切りに直接持たせる（エディタ側と同じ扱い）
       const projectStorageId = project.id || 'default';
+      // 消えた区切りと、絵がなくなった区切りの古い絵を消す
+      for (const report of result.scenes) {
+        const before = project.scenes.find(s => s.id === report.sceneId)?.scripts[0];
+        const after = result.project.scenes.find(s => s.id === report.sceneId)?.scripts[0];
+        if (!before || !after) continue;
+        for (const segment of before.storySegments ?? []) {
+          if (!segment.imageRef?.assetId) continue;
+          const next = after.storySegments?.find(s => s.id === segment.id);
+          if (!next || !next.imageRef) await removeStoryPanelAsset(projectStorageId, before.id, segment.id);
+        }
+      }
       const failed = new Map<string, typeof result.imageWrites[number]>();
       for (const write of result.imageWrites) {
         const saved = await saveStoryPanelAsset(projectStorageId, write.scriptId, write.segmentId, write.image);
@@ -846,6 +888,51 @@ export const useExportImport = (
       }
       console.error('絵コンテのパッケージのインポートエラー:', error);
       onNotification('絵コンテのパッケージを読み込めませんでした。', 'error');
+    }
+  };
+
+  // VoiScripterBoard との共用ファイル（.vsbx）のエクスポート（全シーン）
+  const handleExportStoryboardPackage = async () => {
+    if (!project) {
+      onNotification('プロジェクトが開かれていません。', 'error');
+      return;
+    }
+    try {
+      const projectStorageId = project.id || 'default';
+      // 区切りの絵を読み込む（保存先のアセットか、区切りに直接持っている絵）
+      const images = new Map<string, PackageImage>();
+      for (const scene of project.scenes) {
+        const script = scene.scripts[0];
+        if (!script) continue;
+        for (const segment of script.storySegments ?? []) {
+          const stored = segment.imageRef?.assetId
+            ? await loadStoryPanelAsset(projectStorageId, script.id, segment.id)
+            : null;
+          const dataUrl = stored?.dataUrl ?? segment.image?.dataUrl;
+          if (!dataUrl) continue;
+          const image = await toPackageImage(dataUrl);
+          if (image) images.set(`${script.id}/${segment.id}`, image);
+        }
+      }
+
+      const { manifest, files } = buildStoryboardPackage(project, {
+        characters,
+        appVersion: packageJson.version,
+        imageFor: (scriptId, segment) => images.get(`${scriptId}/${segment.id}`) ?? null
+      });
+      const bytes = writeStoryboardPackage(manifest, files);
+      const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${project.name || 'project'}.vsbx`;
+      a.click();
+      URL.revokeObjectURL(url);
+      const cutCount = manifest.scenes.reduce((n, scene) => n + scene.cuts.length, 0);
+      onNotification(`VoiScripterBoard との共用ファイルをエクスポートしました（${manifest.scenes.length}シーン・カット${cutCount}件・絵${images.size}枚）`, 'success');
+    } catch (error) {
+      console.error('共用ファイル（.vsbx）のエクスポートエラー:', error);
+      onNotification('共用ファイル（.vsbx）をエクスポートできませんでした。', 'error');
     }
   };
 
@@ -1044,6 +1131,7 @@ export const useExportImport = (
     handleImportJson,
     handleImportStoryboardPackage,
     handleExportProjectJson,
+    handleExportStoryboardPackage,
     handleExportSceneCSV,
     handleExportPresetSeparator
   };

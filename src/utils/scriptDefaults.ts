@@ -12,13 +12,8 @@ export const buildEmptyScript = (params: BuildEmptyScriptParams = {}): Script =>
   title: params.title ?? '新しいシーン',
   blocks: [],
   characters: [],
-  storySegments: [
-    {
-      id: `segment_${generateId()}`,
-      anchorBlockId: null,
-      image: undefined
-    }
-  ],
+  // ストーリーパネルの区切りは初期状態では持たない（ユーザーが追加したときだけ作る）
+  storySegments: [],
   storyPanelWidth: 320
 });
 

@@ -11,6 +11,7 @@ import {
   defaultShortcuts, formatBinding, bindingsEqual, findConflictingDef, YIELDING_SHORTCUT_IDS
 } from '@/types/shortcuts';
 import type { BubbleTheme } from '@/hooks/useSettings';
+import type { StoryPanelAnchor } from '@/utils/storySegmentSelection';
 
 type SettingsTab = 'settings' | 'shortcuts' | 'help' | 'license' | 'changelog' | 'bugreport' | 'latestdownload';
 
@@ -253,6 +254,8 @@ interface SettingsProps {
   onStagePanelEnabledChange?: (enabled: boolean) => void;
   stagePanelSide?: 'left' | 'right';
   onStagePanelSideChange?: (side: 'left' | 'right') => void;
+  storyPanelAnchor?: StoryPanelAnchor;
+  onStoryPanelAnchorChange?: (anchor: StoryPanelAnchor) => void;
   showLatestDownloadMenu?: boolean;
   onOpenLatestDownload?: () => void;
   shortcuts?: ShortcutMap;
@@ -280,6 +283,8 @@ export default function Settings({
   stagePanelEnabled = false,
   onStagePanelEnabledChange,
   stagePanelSide = 'right',
+  storyPanelAnchor = 'middle',
+  onStoryPanelAnchorChange,
   onStagePanelSideChange,
   showLatestDownloadMenu = false,
   onOpenLatestDownload,
@@ -562,6 +567,28 @@ export default function Settings({
 
                 <div className="h-px bg-hairline" />
 
+                <section>
+                  <h3 className="text-[14.5px] font-bold text-fg mb-[11px]">ストーリーパネルの切り替え</h3>
+                  <div className="rounded-[18px] bg-well px-[15px] py-3.5">
+                    <label htmlFor="storyPanelAnchor" className="block ui-section-label mb-[9px]">ストーリーパネルの表示枠の位置</label>
+                    <select
+                      id="storyPanelAnchor"
+                      value={storyPanelAnchor}
+                      onChange={(e) => onStoryPanelAnchorChange?.(e.target.value as StoryPanelAnchor)}
+                      className="ui-input w-full"
+                    >
+                      <option value="top">上</option>
+                      <option value="middle">中（デフォルト）</option>
+                      <option value="bottom">下</option>
+                    </select>
+                    <div className="text-[11px] leading-[1.55] text-fg-sub mt-2">
+                      <p>• ストーリーパネルで、今のカットの画像を表示する位置を選びます</p>
+                    </div>
+                  </div>
+                </section>
+
+                <div className="h-px bg-hairline" />
+
                 {/* アプリ初期化セクション */}
                 <section>
                   <h3 className="text-[14.5px] font-bold text-fg mb-[11px]">アプリ初期化</h3>
@@ -640,22 +667,25 @@ export default function Settings({
                     <h4 className="text-[14.5px] font-bold text-fg mb-2">v0.4.1</h4>
                     <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
                       <li>
-                        • VoiScripterBoard で作った絵コンテの読み込みに対応
+                        • VoiScripterBoard との共用ファイル（.vsbx）に対応
                         <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
-                          <li>• インポートメニューの「絵コンテのパッケージを読み込む（vsbx）」から読み込めます</li>
-                          <li>• カットごとに台本のブロックへ区切りを付け、カットの絵をストーリーボードに配置します</li>
-                          <li>• 対応するシーンや台本がない場合は、新しいシーンとして台本ごと追加します</li>
+                          <li>• インポートの「絵コンテのパッケージを読み込む（vsbx）」で、カットの区切りと絵を読み込めます</li>
+                          <li>• エクスポートの「VSB連携」タブで、台本とストーリーパネルを書き出せます</li>
                         </ul>
                       </li>
                       <li>
-                        • データ同期の対象バージョンを変更
+                        • ストーリーパネルを刷新
                         <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
-                          <li>• v0.4.0 以前のアプリでは同期・復元ができなくなります。最新版にアップデートしてからご利用ください</li>
+                          <li>• 前後のカットの画像を上下に並べて表示</li>
+                          <li>• パネル上でマウスホイールを回すと、ほかのカットの画像を表示</li>
+                          <li>• 画像にマウスを重ねると、画像の全体を表示</li>
+                          <li>• 設定に「ストーリーパネルの表示枠の位置」を追加</li>
                         </ul>
                       </li>
-                      <li>• 日本語入力が有効なままでも、話者の選択画面で数字キーによる選択に対応</li>
+                      <li>• 区切りの付いたブロックを削除すると、区切りが次のブロックへ移るように変更</li>
+                      <li>• 話者の選択画面で、日本語入力が有効なままでも数字キーで選べるように変更</li>
                       <li>• シンプルモードで、プリセット名が複製・削除ボタンに隠れる問題を修正</li>
-                      <li>• Next.js を 16.4.6 に更新（セキュリティ修正）</li>
+                      <li>• データ同期を v0.4.1 以降のアプリだけで使えるように変更</li>
                     </ul>
                   </div>
                   <div>

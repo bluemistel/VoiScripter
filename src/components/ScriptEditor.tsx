@@ -29,11 +29,14 @@ import DialogFrame from '@/components/common/DialogFrame';
 import DialogHeader from '@/components/common/DialogHeader';
 import Button from '@/components/common/Button';
 import type { BubbleTheme } from '@/hooks/useSettings';
+import StoryPanelReel from '@/components/StoryPanelReel';
+import { normalizeStorySegments } from '@/utils/storySegments';
 import {
   STORY_PANEL_TOP,
   STORY_READING_LINE_RATIO,
   SCROLL_KEYS,
-  findBlockIndexAtReadingLine,
+  findLastIndexAtReadingLine,
+  type StoryPanelAnchor,
   findSegmentPositionForBlockIndex,
   getJumpScrollY,
   getStoryReadingLineY
@@ -98,6 +101,8 @@ interface ScriptEditorProps {
   isDarkMode?: boolean;
   /** ピッカー起動関数を親（キーボードショートカット側）へ渡すための登録口 */
   setRequestSpeakerPicker?: (fn: (mode: 'append' | 'insertBelow', anchorIndex: number) => void) => void;
+  /** ストーリーパネルの表示枠の位置（設定の「上・中・下」） */
+  storyPanelAnchor?: StoryPanelAnchor;
 }
 
 interface SortableBlockProps {
@@ -790,7 +795,8 @@ export default function ScriptEditor({
   onActiveBlockChange,
   addBlockSpeakerPicker = false,
   isDarkMode = false,
-  setRequestSpeakerPicker
+  setRequestSpeakerPicker,
+  storyPanelAnchor = 'middle'
 }: ScriptEditorProps) {
   const sensors = useSensors(
     useSensor(PointerSensor, {
@@ -926,31 +932,20 @@ export default function ScriptEditor({
     panelWidthRef.current = panelWidth;
   }, [panelWidth]);
 
+  // 以前のデータの区切りを整える（中身のない冒頭の区切り・どのブロックにも付いていない区切りを消す）。
+  // 区切りは初期状態では持たず、ユーザーが追加したときだけ作る
   useEffect(() => {
     if (!onUpdateScript) return;
-    if (!script.storySegments || script.storySegments.length === 0) {
-      onUpdateScript({
-        storySegments: [
-          {
-            id: generateSegmentId(),
-            anchorBlockId: null
-          }
-        ]
-      });
+    const normalized = normalizeStorySegments(script.storySegments, script.blocks);
+    if (normalized !== script.storySegments) {
+      onUpdateScript({ storySegments: normalized });
     }
-  }, [script.storySegments, onUpdateScript]);
+  }, [script.storySegments, script.blocks, onUpdateScript]);
 
-  const storySegments = useMemo<StorySeparatorSegment[]>(() => {
-    if (script.storySegments && script.storySegments.length > 0) {
-      return script.storySegments;
-    }
-    return [
-      {
-        id: 'segment_default',
-        anchorBlockId: null
-      }
-    ];
-  }, [script.storySegments]);
+  const storySegments = useMemo<StorySeparatorSegment[]>(
+    () => script.storySegments ?? [],
+    [script.storySegments]
+  );
 
   const getAnchorIndex = useCallback(
     (anchorId: string | null | undefined) => {
@@ -1146,7 +1141,7 @@ export default function ScriptEditor({
     (segmentId: string) => {
       updateStorySegments(prev => {
         const target = prev.find(segment => segment.id === segmentId);
-        if (!target || target.anchorBlockId === null) {
+        if (!target) {
           return prev;
         }
         void removeStoryPanelAsset(projectStorageId, script.id, segmentId);
@@ -1155,15 +1150,7 @@ export default function ScriptEditor({
           delete nextImages[segmentId];
           return nextImages;
         });
-        const next = prev.filter(segment => segment.id !== segmentId);
-        return next.length === 0
-          ? [
-              {
-                id: generateSegmentId(),
-                anchorBlockId: null
-              }
-            ]
-          : next;
+        return prev.filter(segment => segment.id !== segmentId);
       });
     },
     [projectStorageId, script.id, updateStorySegments]
@@ -1410,7 +1397,7 @@ export default function ScriptEditor({
 
   // ---- ストーリーパネルに表示する区切り（カット）の選び方 ----
   // 「最後にユーザーが操作した方」で決める（utils/storySegmentSelection.ts の説明を参照）。
-  // - scroll: 台本をスクロールした（判定ラインの位置にあるブロック）
+  // - scroll: 台本をスクロールした（判定ラインを越えた最後の区切りの線）
   // - focus: ブロックの選択・移動・追加・削除・入力をした（フォーカス中のブロック）
   // ブロックの追加や入力でアプリ・ブラウザが自動でスクロールしても、ユーザーのスクロールとは扱わない。
   const storySelectionSourceRef = useRef<'scroll' | 'focus'>('scroll');
@@ -1418,6 +1405,38 @@ export default function ScriptEditor({
   // ユーザーのスクロール操作（ホイール・スクロールキー・スクロールバーのドラッグ）の直後だけ scroll として扱う
   const userScrollIntentUntilRef = useRef(0);
   const isDraggingScrollbarRef = useRef(false);
+  // ストーリーパネルの上端（ヘッダーの下端。シーンのタブ行の高さで変わるため測る）
+  const [storyPanelTop, setStoryPanelTop] = useState(STORY_PANEL_TOP);
+  const storyPanelTopRef = useRef(STORY_PANEL_TOP);
+  useEffect(() => {
+    if (!isStoryPanelOpen) return;
+    const header = document.querySelector('header');
+    if (!header) return;
+    const measure = () => {
+      const bottom = Math.round(header.getBoundingClientRect().bottom) || STORY_PANEL_TOP;
+      storyPanelTopRef.current = bottom;
+      setStoryPanelTop(bottom);
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(header);
+    return () => observer.disconnect();
+  }, [isStoryPanelOpen]);
+  // パネル上のホイールで見ている区切り（プレビュー）。null のときは今の区切りを表示する。
+  // 台本側の操作（スクロール・フォーカス・編集）で区切りが判定し直されたら、今の区切りに戻す
+  const [previewSegmentId, setPreviewSegmentId] = useState<string | null>(null);
+
+  /** 区切りの線の画面上の Y 座標（線の中央）。線の要素がなければ anchor のブロックの上端 */
+  const getSegmentLineY = useCallback((segment: StorySeparatorSegment): number | null => {
+    const line = document.querySelector(`[data-segment-line="${segment.id}"]`) as HTMLElement | null;
+    if (line) {
+      const rect = line.getBoundingClientRect();
+      return rect.top + rect.height / 2;
+    }
+    const index = getAnchorIndex(segment.anchorBlockId);
+    const block = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
+    return block ? block.getBoundingClientRect().top : null;
+  }, [getAnchorIndex]);
 
   const showSegmentAt = useCallback((blockIndex: number) => {
     const position = findSegmentPositionForBlockIndex(
@@ -1429,13 +1448,16 @@ export default function ScriptEditor({
     setCurrentDisplayedSegmentId(segment?.id ?? null);
   }, [orderedSegments, getAnchorIndex]);
 
+  // 区切りの線が判定ラインを越えたら、その区切りに切り替える（線の見た目と切り替わりの位置をそろえる）
   const updateStorySegmentFromScroll = useCallback(() => {
-    const blockTops = script.blocks.map((_, index) => {
-      const element = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
-      return element ? element.getBoundingClientRect().top : null;
-    });
-    showSegmentAt(findBlockIndexAtReadingLine(blockTops, getStoryReadingLineY(window.innerHeight)));
-  }, [script.blocks, showSegmentAt]);
+    const position = findLastIndexAtReadingLine(
+      orderedSegments.map(getSegmentLineY),
+      getStoryReadingLineY(window.innerHeight, storyPanelTopRef.current)
+    );
+    const segment = orderedSegments[position] ?? null;
+    setActiveSegmentId(segment?.id ?? null);
+    setCurrentDisplayedSegmentId(segment?.id ?? null);
+  }, [orderedSegments, getSegmentLineY]);
 
   const updateStorySegmentFromFocus = useCallback(() => {
     const index = focusedStoryBlockId ? script.blocks.findIndex(block => block.id === focusedStoryBlockId) : -1;
@@ -1467,6 +1489,15 @@ export default function ScriptEditor({
       updateStorySegmentFromScroll();
     }
   }, [isStoryPanelOpen, orderedSegments, script.blocks, updateStorySegmentFromFocus, updateStorySegmentFromScroll]);
+
+  // 台本の編集（ブロックの追加・削除・移動・入力）があったら、プレビューをやめて今の区切りを表示する
+  const previousBlocksRef = useRef(script.blocks);
+  useEffect(() => {
+    if (previousBlocksRef.current !== script.blocks) {
+      previousBlocksRef.current = script.blocks;
+      setPreviewSegmentId(null);
+    }
+  }, [script.blocks]);
 
   // パネルを開いたとき、すでにブロックにフォーカスがあればそのブロックを基準にする
   useEffect(() => {
@@ -1507,6 +1538,7 @@ export default function ScriptEditor({
         if (blockId) {
           storySelectionSourceRef.current = 'focus';
           setFocusedStoryBlockId(blockId);
+          setPreviewSegmentId(null);
           if (blockId === focusedStoryBlockId) updateStorySegmentFromFocus();
         }
         return;
@@ -1523,6 +1555,7 @@ export default function ScriptEditor({
       if (blockId) {
         storySelectionSourceRef.current = 'focus';
         setFocusedStoryBlockId(blockId);
+        setPreviewSegmentId(null);
         if (blockId === focusedStoryBlockId) updateStorySegmentFromFocus();
       }
     };
@@ -1537,11 +1570,13 @@ export default function ScriptEditor({
       if (!blockId) return;
       storySelectionSourceRef.current = 'focus';
       setFocusedStoryBlockId(blockId);
+      setPreviewSegmentId(null);
     };
     const handleScroll = () => {
       const isUserScroll = isDraggingScrollbarRef.current || Date.now() < userScrollIntentUntilRef.current;
       if (!isUserScroll) return;
       storySelectionSourceRef.current = 'scroll';
+      setPreviewSegmentId(null);
       updateStorySegmentFromScroll();
     };
     const handleResize = () => {
@@ -1567,22 +1602,137 @@ export default function ScriptEditor({
   }, [isStoryPanelOpen, script.blocks, focusedStoryBlockId, updateStorySegmentFromFocus, updateStorySegmentFromScroll]);
 
   /**
-   * パネルから区切りへジャンプする。区切りの anchor のブロックを判定ラインに合わせてスクロールし、
-   * そのブロックにフォーカスを移す（以降はフォーカス中のブロックを基準に選ばれる）。
+   * パネルから区切りへジャンプする。区切りの線を判定ラインに合わせてスクロールし、
+   * 区切りの最初のブロックにフォーカスを移す（以降はフォーカス中のブロックを基準に選ばれる）。
    */
   const jumpToSegment = useCallback((segment: StorySeparatorSegment) => {
     const index = Math.min(getAnchorIndex(segment.anchorBlockId), script.blocks.length - 1);
     const block = script.blocks[index];
     if (!block) return;
-    const element = document.querySelector(`[data-block-index="${index}"]`) as HTMLElement | null;
-    if (element) {
-      const top = element.getBoundingClientRect().top + window.scrollY;
-      window.scrollTo({ top: getJumpScrollY(top, getStoryReadingLineY(window.innerHeight)), behavior: 'smooth' });
+    const lineY = getSegmentLineY(segment);
+    if (lineY !== null) {
+      window.scrollTo({ top: getJumpScrollY(lineY + window.scrollY, getStoryReadingLineY(window.innerHeight, storyPanelTopRef.current)), behavior: 'smooth' });
     }
     storySelectionSourceRef.current = 'focus';
     setFocusedStoryBlockId(block.id);
+    setPreviewSegmentId(null);
     textareaRefs.current[index]?.focus({ preventScroll: true });
-  }, [getAnchorIndex, script.blocks, textareaRefs]);
+  }, [getAnchorIndex, getSegmentLineY, script.blocks, textareaRefs]);
+
+  // ---- 台本側の区切りの線（先頭とブロックの間で共通） ----
+  const topStorySegment = orderedSegments.find(segment => getAnchorIndex(segment.anchorBlockId) === 0);
+  /** 区切りの線（番号・ラベル・見出しの編集・はさみボタンでの移動と削除） */
+  const renderSeparatorLine = (segment: StorySeparatorSegment) => {
+    const segmentNumber = orderedSegments.findIndex(s => s.id === segment.id) + 1;
+    const hasMissingLocalImage = !!segment.imageRef?.assetId && !localSegmentImages[segment.id];
+    return (
+      <div className="flex items-center w-full my-1 story-panel-line-control group/sep-line" data-segment-line={segment.id}>
+        {/* ブックマーク型ラベル */}
+        <div className="flex items-center shrink-0 group/bookmark">
+          {editingLabelSegmentId === segment.id ? (
+            <div className="flex items-center">
+              <input
+                type="text"
+                className="text-xs px-2 py-1 rounded-l-lg bg-field text-fg w-28 outline-none shadow-[0_0_0_2px_var(--color-primary)]"
+                value={editingLabelValue}
+                onChange={(e) => setEditingLabelValue(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') { e.preventDefault(); commitLabelEdit(); }
+                  if (e.key === 'Escape') { e.preventDefault(); cancelLabelEdit(); }
+                }}
+                onBlur={commitLabelEdit}
+                autoFocus
+                placeholder={`${segmentNumber}`}
+              />
+            </div>
+          ) : (
+            <div className="flex items-center">
+              <div
+                className="relative flex items-center text-xs font-medium text-fg-sub bg-field pl-2 pr-3 py-1 select-none"
+                style={{ clipPath: 'polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%)' }}
+              >
+                {segment.label ? (
+                  <>
+                    <span className="mr-1 opacity-60">{segmentNumber}.</span>
+                    <span className="max-w-[120px] truncate">{segment.label}</span>
+                  </>
+                ) : (
+                  <span>{segmentNumber}</span>
+                )}
+              </div>
+              {hasMissingLocalImage && (
+                <button
+                  type="button"
+                  className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-destructive-tint text-destructive shadow-[inset_0_0_0_1px_var(--color-destructive-ring)] transition hover:brightness-95"
+                  onClick={() => openImagePicker(segment.id)}
+                  title="ローカル画像を再リンク"
+                >
+                  未配置
+                </button>
+              )}
+              <button
+                type="button"
+                className="p-0.5 text-fg-sub/50 hover:text-fg transition opacity-0 group-hover/bookmark:opacity-100 ml-1"
+                onClick={() => startEditingLabel(segment.id, segment.label || '')}
+                title="見出しを編集"
+              >
+                <PencilSquareIcon className="w-4 h-4" />
+              </button>
+            </div>
+          )}
+        </div>
+        <div className="flex-1 border-t border-dashed border-primary/40 mx-1"></div>
+        <button
+          type="button"
+          className="p-1.5 rounded-full bg-panel text-fg-sub shadow-(--shadow-popover) hover:text-fg transition shrink-0"
+          onMouseDown={handleStartMoveLine(segment.id)}
+          onClick={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            setLineDeleteTarget(prev => (prev === segment.id ? null : segment.id));
+          }}
+          title="ドラッグで移動 / クリックで削除を表示"
+        >
+          <ScissorsIcon className="w-5 h-5 sm:w-4 sm:h-4" />
+        </button>
+        {lineDeleteTarget === segment.id && (
+          <button
+            type="button"
+            className="p-1.5 rounded-full bg-destructive text-destructive-foreground shadow shrink-0 ml-1"
+            onClick={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              setSegmentToDelete(segment);
+            }}
+            title="ラインを削除"
+          >
+            <TrashIcon className="w-5 h-5 sm:w-4 sm:h-4" />
+          </button>
+        )}
+      </div>
+    );
+  };
+
+  /** 区切りの線を追加するボタン（ホバー時だけ表示。targetBlockId のブロックの上に線を引く） */
+  const renderAddSeparator = (targetBlockId: string) => (
+      <div className="flex justify-center my-0 group/sep-add">
+        <button
+          type="button"
+          className="opacity-0 group-hover/sep-add:opacity-100 transition-opacity inline-flex items-center justify-center w-8 h-8 sm:w-6 sm:h-6 rounded-full border border-dashed border-muted-foreground/30 text-fg-sub/50 hover:bg-accent hover:text-fg hover:border-solid"
+          onMouseDown={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            if (targetBlockId) {
+              setLineDragState({ mode: 'new', targetBlockId: targetBlockId });
+              setLineIndicatorY(e.clientY);
+            }
+          }}
+          title="セパレートラインを追加"
+        >
+          <ScissorsIcon className="w-4 h-4 sm:w-3 sm:h-3" />
+        </button>
+      </div>
+  );
 
   const handleConfirmDeleteSegment = () => {
     if (segmentToDelete) {
@@ -2527,127 +2677,32 @@ export default function ScriptEditor({
               <>
                 <div
                   className="fixed left-0 z-30 bg-canvas shadow-[1px_0_0_var(--color-hairline)] shrink-0 overflow-hidden flex flex-col"
-                  style={{ width: panelWidth, top: '64px', height: 'calc(100vh - 64px)' }}
+                  style={{ width: panelWidth, top: storyPanelTop, height: `calc(100vh - ${storyPanelTop}px)` }}
                 >
                   <div className="flex items-center justify-between p-2 px-3 bg-well shadow-[0_1px_0_var(--color-hairline)] shrink-0">
                     <span className="text-sm font-semibold text-fg">ストーリーセパレート</span>
                     <span className="text-xs text-fg-sub">幅 {Math.round(panelWidth)}px</span>
                   </div>
-                  <div className="flex-1 flex flex-col items-center justify-center p-4 overflow-hidden">
-                    {(() => {
-                      const currentIndex = orderedSegments.findIndex(seg => seg.id === currentDisplayedSegmentId);
-                      const currentSegment = orderedSegments[currentIndex] ?? orderedSegments[0];
-                      const prevSegment = currentIndex > 0 ? orderedSegments[currentIndex - 1] : null;
-                      const nextSegment = currentIndex < orderedSegments.length - 1 ? orderedSegments[currentIndex + 1] : null;
-                      
-                      if (!currentSegment) return null;
-                      
-                      const imageWidth = panelWidth - 32;
-                      const imageHeight = Math.max(Math.round(imageWidth * 9 / 16), 180);
-                      const segmentIndex = orderedSegments.findIndex(s => s.id === currentSegment.id);
-                      const prevImage = prevSegment ? localSegmentImages[prevSegment.id] : undefined;
-                      const currentImage = localSegmentImages[currentSegment.id];
-                      const nextImage = nextSegment ? localSegmentImages[nextSegment.id] : undefined;
-                      const currentImageMissing = !!currentSegment.imageRef?.assetId && !currentImage;
-                      
-                      return (
-                        <div className="relative w-full" style={{ height: `${imageHeight + 80}px` }}>
-                          {prevImage && prevSegment && (
-                            <div
-                              className="absolute left-0 right-0 mx-auto rounded-lg overflow-hidden ring-1 ring-hairline opacity-40 cursor-pointer hover:opacity-60 transition-opacity"
-                              style={{
-                                width: `${imageWidth * 0.85}px`,
-                                top: '-30%',
-                                left: '50%',
-                                transform: 'translateX(-50%)',
-                                zIndex: 1,
-                              }}
-                              onClick={() => jumpToSegment(prevSegment)}
-                            >
-                              <img src={prevImage.dataUrl} alt={prevImage.name} className="w-full object-cover" style={{ height: `${imageHeight * 0.85}px` }} />
-                            </div>
-                          )}
-                          
-                          <div className="absolute left-0 right-0 z-10" style={{ top: prevImage ? '10%' : '0' }}>
-                            <div className="flex items-center justify-between mb-2 px-1">
-                              <span className="text-xs font-medium text-fg-sub flex items-center gap-1.5">
-                                {segmentIndex + 1} / {orderedSegments.length}
-                                {currentSegment.label && (
-                                  <span className="ml-1.5 text-fg/80">{currentSegment.label}</span>
-                                )}
-                                {currentImageMissing && (
-                                  <span className="px-1.5 py-0.5 rounded-full bg-destructive-tint text-destructive shadow-[inset_0_0_0_1px_var(--color-destructive-ring)]">
-                                    ローカル画像未配置
-                                  </span>
-                                )}
-                              </span>
-                            </div>
-                            {currentImage ? (
-                              <div
-                                className={`relative group rounded-lg overflow-hidden ring-1 ring-hairline shadow-(--shadow-popover) transition ${dragOverSegmentId === currentSegment.id ? 'ring-2 ring-primary/60 bg-primary/5' : ''}`}
-                                onDragOver={(e) => handlePanelImageDragOver(e, currentSegment.id)}
-                                onDragLeave={() => setDragOverSegmentId(null)}
-                                onDrop={(e) => handlePanelImageDrop(e, currentSegment.id)}
-                              >
-                                <img src={currentImage.dataUrl} alt={currentImage.name} className="w-full object-cover" style={{ height: `${imageHeight}px` }} />
-                                <div className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center gap-4 text-white text-sm">
-                                  <button type="button" className="px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 transition" onClick={() => openImagePicker(currentSegment.id)}>
-                                    置き換え
-                                  </button>
-                                  <button type="button" className="px-3 py-1 rounded-full bg-white/20 hover:bg-white/30 transition" onClick={() => setImageToDelete({ segmentId: currentSegment.id })}>
-                                    削除
-                                  </button>
-                                </div>
-                                {dragOverSegmentId === currentSegment.id && (
-                                  <div className="absolute inset-0 bg-primary/10 flex items-center justify-center text-sm font-medium text-primary pointer-events-none">
-                                    ここにドロップして画像を置き換え
-                                  </div>
-                                )}
-                              </div>
-                            ) : (
-                              <button
-                                type="button"
-                                className={`w-full border-2 border-dashed border-hairline rounded-xl bg-well flex flex-col items-center justify-center text-sm text-fg-sub hover:text-fg transition ${dragOverSegmentId === currentSegment.id ? 'ring-2 ring-primary/60 bg-primary-tint border-primary/60' : ''}`}
-                                style={{ height: `${imageHeight}px` }}
-                                onClick={() => openImagePicker(currentSegment.id)}
-                                onDragOver={(e) => handlePanelImageDragOver(e, currentSegment.id)}
-                                onDragLeave={() => setDragOverSegmentId(null)}
-                                onDrop={(e) => handlePanelImageDrop(e, currentSegment.id)}
-                              >
-                                <PhotoIcon className="w-12 h-12 mb-3 opacity-60" />
-                                <span>{currentImageMissing ? 'ローカル画像が見つかりません' : 'クリックまたはドラッグ&ドロップで画像を追加'}</span>
-                                {currentImageMissing && (
-                                  <span className="mt-2 text-xs px-2 py-1 rounded-full bg-primary/10 text-primary">
-                                    クリックして再リンク
-                                  </span>
-                                )}
-                              </button>
-                            )}
-                          </div>
-                          
-                          {nextImage && nextSegment && (
-                            <div
-                              className="absolute left-0 right-0 mx-auto rounded-lg overflow-hidden ring-1 ring-hairline opacity-40 cursor-pointer hover:opacity-60 transition-opacity"
-                              style={{
-                                width: `${imageWidth * 0.85}px`,
-                                bottom: '-30%',
-                                left: '50%',
-                                transform: 'translateX(-50%)',
-                                zIndex: 1,
-                              }}
-                              onClick={() => jumpToSegment(nextSegment)}
-                            >
-                              <img src={nextImage.dataUrl} alt={nextImage.name} className="w-full object-cover" style={{ height: `${imageHeight * 0.85}px` }} />
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })()}
-                  </div>
+                  <StoryPanelReel
+                    segments={orderedSegments}
+                    currentSegmentId={currentDisplayedSegmentId}
+                    previewSegmentId={previewSegmentId}
+                    onPreviewChange={setPreviewSegmentId}
+                    images={localSegmentImages}
+                    panelWidth={panelWidth}
+                    anchor={storyPanelAnchor}
+                    dragOverSegmentId={dragOverSegmentId}
+                    onJump={jumpToSegment}
+                    onSelectImageFile={handleDropImageFile}
+                    onRequestDeleteImage={(segmentId) => setImageToDelete({ segmentId })}
+                    onImageDragOver={handlePanelImageDragOver}
+                    onImageDragLeave={() => setDragOverSegmentId(null)}
+                    onImageDrop={handlePanelImageDrop}
+                  />
                 </div>
                 <div
                   className="hidden lg:block fixed w-1 bg-hairline hover:bg-primary/40 cursor-col-resize z-30"
-                  style={{ height: 'calc(100vh - 64px)', top: '64px', left: `${panelWidth}px` }}
+                  style={{ height: `calc(100vh - ${storyPanelTop}px)`, top: storyPanelTop, left: `${panelWidth}px` }}
                   onMouseDown={handleResizeStart}
                   role="separator"
                   aria-label="ストーリーセパレートの幅を調整"
@@ -2671,80 +2726,15 @@ export default function ScriptEditor({
                     items={script.blocks.map(block => block.id)}
                     strategy={verticalListSortingStrategy}
                   >
-                    {isStoryPanelOpen && (() => {
-                      const firstSegment = orderedSegments.find(segment => segment.anchorBlockId === null) ?? orderedSegments[0];
-                      if (!firstSegment) return null;
-                      const firstSegmentNumber = orderedSegments.findIndex(segment => segment.id === firstSegment.id) + 1;
-                      const firstSegmentMissingImage =
-                        !!firstSegment.imageRef?.assetId && !localSegmentImages[firstSegment.id];
-
-                      return (
-                        <div className="mb-1">
-                          <div className="flex items-center w-full my-1 story-panel-line-control">
-                            <div className="flex items-center shrink-0 group/bookmark">
-                              {editingLabelSegmentId === firstSegment.id ? (
-                                <div className="flex items-center">
-                                  <input
-                                    type="text"
-                                    className="text-xs px-2 py-1 rounded-l-lg bg-field text-fg w-28 outline-none shadow-[0_0_0_2px_var(--color-primary)]"
-                                    value={editingLabelValue}
-                                    onChange={(e) => setEditingLabelValue(e.target.value)}
-                                    onKeyDown={(e) => {
-                                      if (e.key === 'Enter') { e.preventDefault(); commitLabelEdit(); }
-                                      if (e.key === 'Escape') { e.preventDefault(); cancelLabelEdit(); }
-                                    }}
-                                    onBlur={commitLabelEdit}
-                                    autoFocus
-                                    placeholder={`${firstSegmentNumber}`}
-                                  />
-                                </div>
-                              ) : (
-                                <div className="flex items-center">
-                                  <div
-                                    className="relative flex items-center text-xs font-medium text-fg-sub bg-field pl-2 pr-3 py-1 select-none"
-                                    style={{ clipPath: 'polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%)' }}
-                                  >
-                                    {firstSegment.label ? (
-                                      <>
-                                        <span className="mr-1 opacity-60">{firstSegmentNumber}.</span>
-                                        <span className="max-w-[120px] truncate">{firstSegment.label}</span>
-                                      </>
-                                    ) : (
-                                      <span>{firstSegmentNumber}</span>
-                                    )}
-                                  </div>
-                                  {firstSegmentMissingImage && (
-                                    <button
-                                      type="button"
-                                      className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-destructive-tint text-destructive shadow-[inset_0_0_0_1px_var(--color-destructive-ring)] transition hover:brightness-95"
-                                      onClick={() => openImagePicker(firstSegment.id)}
-                                      title="ローカル画像を再リンク"
-                                    >
-                                      未配置
-                                    </button>
-                                  )}
-                                  <button
-                                    type="button"
-                                    className="p-0.5 text-fg-sub/50 hover:text-fg transition opacity-0 group-hover/bookmark:opacity-100 ml-1"
-                                    onClick={() => startEditingLabel(firstSegment.id, firstSegment.label || '')}
-                                    title="見出しを編集"
-                                  >
-                                    <PencilSquareIcon className="w-4 h-4" />
-                                  </button>
-                                </div>
-                              )}
-                            </div>
-                            <div className="flex-1 border-t border-dashed border-primary/40 mx-1"></div>
-                          </div>
-                        </div>
-                      );
-                    })()}
+                    {/* 先頭のブロックの上の区切り（なければ追加ボタン） */}
+                    {isStoryPanelOpen && script.blocks.length > 0 && (
+                      topStorySegment
+                        ? <div className="mb-1">{renderSeparatorLine(topStorySegment)}</div>
+                        : renderAddSeparator(script.blocks[0].id)
+                    )}
                     {script.blocks.map((block, index) => {
                       const nextBlockId = index < script.blocks.length - 1 ? script.blocks[index + 1]?.id : null;
                       const existingSegment = nextBlockId ? storySegments.find(seg => seg.anchorBlockId === nextBlockId) : null;
-                      const segmentNumber = existingSegment ? orderedSegments.findIndex(s => s.id === existingSegment.id) + 1 : -1;
-                      const hasMissingLocalImage =
-                        !!existingSegment?.imageRef?.assetId && !localSegmentImages[existingSegment.id];
                       
                       return (
                         <div key={block.id} className={`${blockGapClass} last:mb-0`}>
@@ -2790,110 +2780,11 @@ export default function ScriptEditor({
                           />
                           {/* セパレートライン（常時表示） */}
                           {isStoryPanelOpen && existingSegment && index < script.blocks.length - 1 && (
-                            <div className="flex items-center w-full my-1 story-panel-line-control group/sep-line">
-                              {/* ブックマーク型ラベル */}
-                              <div className="flex items-center shrink-0 group/bookmark">
-                                {editingLabelSegmentId === existingSegment.id ? (
-                                  <div className="flex items-center">
-                                    <input
-                                      type="text"
-                                      className="text-xs px-2 py-1 rounded-l-lg bg-field text-fg w-28 outline-none shadow-[0_0_0_2px_var(--color-primary)]"
-                                      value={editingLabelValue}
-                                      onChange={(e) => setEditingLabelValue(e.target.value)}
-                                      onKeyDown={(e) => {
-                                        if (e.key === 'Enter') { e.preventDefault(); commitLabelEdit(); }
-                                        if (e.key === 'Escape') { e.preventDefault(); cancelLabelEdit(); }
-                                      }}
-                                      onBlur={commitLabelEdit}
-                                      autoFocus
-                                      placeholder={`${segmentNumber}`}
-                                    />
-                                  </div>
-                                ) : (
-                                  <div className="flex items-center">
-                                    <div
-                                      className="relative flex items-center text-xs font-medium text-fg-sub bg-field pl-2 pr-3 py-1 select-none"
-                                      style={{ clipPath: 'polygon(0 0, calc(100% - 6px) 0, 100% 50%, calc(100% - 6px) 100%, 0 100%)' }}
-                                    >
-                                      {existingSegment.label ? (
-                                        <>
-                                          <span className="mr-1 opacity-60">{segmentNumber}.</span>
-                                          <span className="max-w-[120px] truncate">{existingSegment.label}</span>
-                                        </>
-                                      ) : (
-                                        <span>{segmentNumber}</span>
-                                      )}
-                                    </div>
-                                    {hasMissingLocalImage && (
-                                      <button
-                                        type="button"
-                                        className="ml-1 px-1.5 py-0.5 text-[10px] rounded-full bg-destructive-tint text-destructive shadow-[inset_0_0_0_1px_var(--color-destructive-ring)] transition hover:brightness-95"
-                                        onClick={() => openImagePicker(existingSegment.id)}
-                                        title="ローカル画像を再リンク"
-                                      >
-                                        未配置
-                                      </button>
-                                    )}
-                                    <button
-                                      type="button"
-                                      className="p-0.5 text-fg-sub/50 hover:text-fg transition opacity-0 group-hover/bookmark:opacity-100 ml-1"
-                                      onClick={() => startEditingLabel(existingSegment.id, existingSegment.label || '')}
-                                      title="見出しを編集"
-                                    >
-                                      <PencilSquareIcon className="w-4 h-4" />
-                                    </button>
-                                  </div>
-                                )}
-                              </div>
-                              <div className="flex-1 border-t border-dashed border-primary/40 mx-1"></div>
-                              <button
-                                type="button"
-                                className="p-1.5 rounded-full bg-panel text-fg-sub shadow-(--shadow-popover) hover:text-fg transition shrink-0"
-                                onMouseDown={handleStartMoveLine(existingSegment.id)}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  setLineDeleteTarget(prev => (prev === existingSegment.id ? null : existingSegment.id));
-                                }}
-                                title="ドラッグで移動 / クリックで削除を表示"
-                              >
-                                <ScissorsIcon className="w-5 h-5 sm:w-4 sm:h-4" />
-                              </button>
-                              {lineDeleteTarget === existingSegment.id && (
-                                <button
-                                  type="button"
-                                  className="p-1.5 rounded-full bg-destructive text-destructive-foreground shadow shrink-0 ml-1"
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    e.stopPropagation();
-                                    setSegmentToDelete(existingSegment);
-                                  }}
-                                  title="ラインを削除"
-                                >
-                                  <TrashIcon className="w-5 h-5 sm:w-4 sm:h-4" />
-                                </button>
-                              )}
-                            </div>
+                            renderSeparatorLine(existingSegment)
                           )}
                           {/* セパレートライン追加ボタン（ホバー時のみ、ラインが無い箇所） */}
-                          {isStoryPanelOpen && !existingSegment && script.blocks.length >= 2 && index < script.blocks.length - 1 && (
-                            <div className="flex justify-center my-0 group/sep-add">
-                              <button
-                                type="button"
-                                className="opacity-0 group-hover/sep-add:opacity-100 transition-opacity inline-flex items-center justify-center w-8 h-8 sm:w-6 sm:h-6 rounded-full border border-dashed border-muted-foreground/30 text-fg-sub/50 hover:bg-accent hover:text-fg hover:border-solid"
-                                onMouseDown={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (nextBlockId) {
-                                    setLineDragState({ mode: 'new', targetBlockId: nextBlockId });
-                                    setLineIndicatorY(e.clientY);
-                                  }
-                                }}
-                                title="セパレートラインを追加"
-                              >
-                                <ScissorsIcon className="w-4 h-4 sm:w-3 sm:h-3" />
-                              </button>
-                            </div>
+                          {isStoryPanelOpen && !existingSegment && nextBlockId && index < script.blocks.length - 1 && (
+                            renderAddSeparator(nextBlockId)
                           )}
                         </div>
                       );
@@ -2934,7 +2825,7 @@ export default function ScriptEditor({
               {/* ストーリーパネルを開いている間は、最後のブロックまで判定ラインに届くよう台本の下に余白を足す
                   （短い台本でもスクロールで区切りを1つずつ切り替えられるようにする） */}
               {isStoryPanelOpen && (
-                <div aria-hidden="true" style={{ height: `calc((100vh - ${STORY_PANEL_TOP}px) * ${1 - STORY_READING_LINE_RATIO})` }} />
+                <div aria-hidden="true" style={{ height: `calc((100vh - ${storyPanelTop}px) * ${1 - STORY_READING_LINE_RATIO})` }} />
               )}
             </div>
           </div>

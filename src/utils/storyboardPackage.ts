@@ -429,7 +429,14 @@ const blocksFromLines = (lines: PackageLine[], characters: Character[], generate
 
 // ===================== 取り込み =====================
 
-export type SceneImportTarget = 'matched' | 'current' | 'created';
+/**
+ * 差し込み先のシーンの決まり方
+ * - matched: voiScripterSceneId と同じ ID のシーン
+ * - named: 名前が同じシーン（台本が空か、行の半分以上がブロックに対応するときだけ）
+ * - empty: 空の台本のシーンが1つだけのプロジェクト（新規作成直後など）のそのシーン
+ * - created: 新しく作ったシーン
+ */
+export type SceneImportTarget = 'matched' | 'named' | 'empty' | 'created';
 
 export interface SceneImportReport {
   packageSceneName: string;
@@ -440,7 +447,10 @@ export interface SceneImportReport {
   /** ブロックに対応づけられなかった行の数 */
   unmatchedLines: number;
   segmentsAdded: number;
+  /** 既存の区切り（同じブロックのもの）を使い回した数 */
   segmentsUpdated: number;
+  /** カットに対応しなかったので消した既存の区切りの数 */
+  segmentsRemoved: number;
   /** 対応するブロックが見つからず飛ばしたカットの番号 */
   skippedCuts: number[];
   imagesPlaced: number;
@@ -462,27 +472,37 @@ export interface StoryboardImportResult {
 }
 
 export interface StoryboardImportOptions {
-  /** 今開いているシーン。voiScripterSceneId が合わないシーンの差し込み先の候補 */
-  selectedSceneId: string | null;
   characters: Character[];
   /** パス → 画像（loadPackageImages の結果） */
   images?: Map<string, StorySeparatorImage>;
   generateId?: () => string;
 }
 
+/** 行の半分以上がブロックに対応するか（同じ台本とみなせるか） */
+const mostlyMatches = (ps: PackageScene, script: Script, characters: Character[]) => {
+  const textLines = ps.lines.filter(l => l.text.trim() !== '');
+  if (textLines.length === 0) return false;
+  const matched = matchLinesToBlocks(ps.lines, script.blocks, characters)
+    .filter((m, k) => m !== null && ps.lines[k].text.trim() !== '').length;
+  return matched / textLines.length >= 0.5;
+};
+
 /**
- * パッケージのシーンをプロジェクトに取り込む（純粋関数。画像の保存は呼び出し側で行う）。
+ * パッケージの全シーンをプロジェクトに取り込む（純粋関数。画像の保存は呼び出し側で行う）。
+ * どのシーンを開いているかには左右されない。
  *
- * 差し込み先のシーン:
- *   1. voiScripterSceneId と同じ ID のシーンがあればそれ。
- *   2. なければ今開いているシーン。ただし台本が空か、行の半分以上がブロックに対応するときだけ
- *      （別の台本へ区切りを散らさないため）。今開いているシーンは 1 つのパッケージシーンにだけ使う。
- *   3. それ以外は新しいシーンを末尾に追加する（既存の台本は書き換えない）。
+ * 差し込み先のシーン（SceneImportTarget の順に探す）:
+ *   1. voiScripterSceneId と同じ ID のシーン
+ *   2. 名前が同じシーン。ただし台本が空か、行の半分以上がブロックに対応するときだけ
+ *   3. 空の台本のシーンが1つだけのプロジェクトなら、そのシーン（最初のパッケージシーンだけ）
+ *   4. それ以外は新しいシーンを末尾に追加する（既存の台本は書き換えない）
  * 台本が空のシーン（新しいシーンを含む）には、パッケージの行からブロックを作る。
  * 既存のブロックの本文・順番は変えない。
  *
- * カット → 区切り: firstLine の行のブロックを anchorBlockId にして区切りを足す（label は C1 など）。
- * 同じブロックにすでに区切りがあれば、絵だけ置き換える（label が空のときだけ埋める）。
+ * 区切り: 差し込み先のシーンの区切りはカットの分だけにする（パッケージが絵コンテの元になるデータのため）。
+ *   - カットごとに、firstLine の行のブロックの上に区切りを置く（label は C1 など）
+ *   - 同じブロックに既存の区切りがあれば、その区切りを使い回す（ID を保つ）
+ *   - カットに対応しない既存の区切りは消す
  * firstLine が無い・対応しないカットは DIALOGUE の最初の行で探し、見つからなければ飛ばす。
  */
 export const importStoryboardPackage = (
@@ -508,17 +528,19 @@ export const importStoryboardPackage = (
       sceneIndex = scenes.findIndex(s => s.id === ps.voiScripterSceneId && !usedSceneIds.has(s.id));
       if (sceneIndex >= 0) target = 'matched';
     }
-    if (target === null && options.selectedSceneId && !usedSceneIds.has(options.selectedSceneId)) {
-      const i = scenes.findIndex(s => s.id === options.selectedSceneId);
-      const script = scenes[i]?.scripts[0];
-      if (script) {
-        const textLines = ps.lines.filter(l => l.text.trim() !== '');
-        const matched = matchLinesToBlocks(ps.lines, script.blocks, characters)
-          .filter((m, k) => m !== null && ps.lines[k].text.trim() !== '').length;
-        if (isEmptyScript(script) || (textLines.length > 0 && matched / textLines.length >= 0.5)) {
-          sceneIndex = i;
-          target = 'current';
-        }
+    if (target === null && ps.name.trim()) {
+      sceneIndex = scenes.findIndex(s => {
+        const script = s.scripts[0];
+        return !usedSceneIds.has(s.id) && s.name === ps.name.trim() && !!script &&
+          (isEmptyScript(script) || mostlyMatches(ps, script, characters));
+      });
+      if (sceneIndex >= 0) target = 'named';
+    }
+    if (target === null && scenes.length === 1 && usedSceneIds.size === 0) {
+      const script = scenes[0].scripts[0];
+      if (script && isEmptyScript(script)) {
+        sceneIndex = 0;
+        target = 'empty';
       }
     }
     if (target === null) {
@@ -528,7 +550,7 @@ export const importStoryboardPackage = (
       scenes.push({
         id: generateId(),
         name: sceneName,
-        scripts: [{ ...buildEmptyScript({ id: generateId(), title: sceneName }), storySegments: [{ id: `segment_${generateId()}`, anchorBlockId: null }] }]
+        scripts: [buildEmptyScript({ id: generateId(), title: sceneName })]
       });
       sceneIndex = scenes.length - 1;
       target = 'created';
@@ -550,11 +572,12 @@ export const importStoryboardPackage = (
     }
     const blocks = script.blocks;
 
-    // ---- カット → 区切り ----
-    let segments: StorySeparatorSegment[] =
-      script.storySegments && script.storySegments.length > 0
-        ? script.storySegments.map(s => ({ ...s }))
-        : [{ id: `segment_${generateId()}`, anchorBlockId: null }];
+    // ---- カット → 区切り（カットの分だけにする） ----
+    const previous = script.storySegments ?? [];
+    // 以前の「冒頭」の区切り（anchorBlockId: null）は先頭のブロックの区切りとして扱う
+    const previousAt = (blockId: string) =>
+      previous.find(s => s.anchorBlockId === blockId || (s.anchorBlockId === null && blockId === blocks[0]?.id));
+    const segments: StorySeparatorSegment[] = [];
     const report: SceneImportReport = {
       packageSceneName: ps.name,
       sceneId: scene.id,
@@ -563,6 +586,7 @@ export const importStoryboardPackage = (
       unmatchedLines: lineToBlock.filter(m => m === null).length,
       segmentsAdded: 0,
       segmentsUpdated: 0,
+      segmentsRemoved: 0,
       skippedCuts: [],
       imagesPlaced: 0,
       imagesMissing: 0
@@ -581,27 +605,24 @@ export const importStoryboardPackage = (
         continue;
       }
 
-      // 先頭のブロックは「冒頭」の区切り（anchorBlockId: null）が受け持つ
-      const anchor = blockIndex === 0 ? null : blocks[blockIndex].id;
-      const isSameAnchor = (s: StorySeparatorSegment) =>
-        anchor === null ? s.anchorBlockId === null || s.anchorBlockId === blocks[0]?.id : s.anchorBlockId === anchor;
+      const anchor = blocks[blockIndex].id;
       const label = `C${cut.number}`;
-      let segment = segments.find(isSameAnchor);
+      // 同じブロックに複数のカットが重なったら、1つの区切りにまとめる（ラベルと絵は後のカット）
+      let segment = segments.find(s => s.anchorBlockId === anchor);
       if (segment) {
-        report.segmentsUpdated++;
-        if (!segment.label) segment.label = label;
+        segment.label = label;
       } else {
-        segment = { id: `segment_${generateId()}`, anchorBlockId: anchor, label };
-        segments = [...segments, segment];
-        report.segmentsAdded++;
+        const old = previousAt(anchor);
+        segment = { id: old?.id ?? `segment_${generateId()}`, anchorBlockId: anchor, label };
+        segments.push(segment);
+        if (old) report.segmentsUpdated++;
+        else report.segmentsAdded++;
       }
 
       if (cut.image) {
         const image = images.get(cut.image);
         if (image) {
           segment.imageRef = { assetId: image.id, name: image.name };
-          segment.image = undefined;
-          // 同じ区切りに複数のカットが重なったら、最後の絵だけを保存する
           const existing = imageWrites.findIndex(w => w.scriptId === script.id && w.segmentId === segment!.id);
           if (existing >= 0) imageWrites.splice(existing, 1);
           else report.imagesPlaced++;
@@ -611,6 +632,8 @@ export const importStoryboardPackage = (
         }
       }
     }
+    const keptIds = new Set(segments.map(s => s.id));
+    report.segmentsRemoved = previous.filter(s => !keptIds.has(s.id)).length;
 
     script = { ...script, storySegments: segments };
     scenes = scenes.map((s, i) => (i === sceneIndex ? { ...s, scripts: [script, ...s.scripts.slice(1)] } : s));
@@ -626,13 +649,14 @@ export const summarizeStoryboardImport = (result: StoryboardImportResult): strin
   const created = result.scenes.filter(r => r.target === 'created').length;
   const added = sum(r => r.segmentsAdded);
   const updated = sum(r => r.segmentsUpdated);
+  const removed = sum(r => r.segmentsRemoved);
   const placed = sum(r => r.imagesPlaced);
   const skipped = sum(r => r.skippedCuts.length);
   const missing = sum(r => r.imagesMissing);
   const parts = [`絵コンテを読み込みました（${result.scenes.length}シーン`];
   if (created > 0) parts[0] += `、うち新しいシーン${created}`;
   parts[0] += '）';
-  parts.push(`区切りの追加${added}件・更新${updated}件、絵${placed}枚`);
+  parts.push(`区切りの追加${added}件・更新${updated}件${removed > 0 ? `・削除${removed}件` : ''}、絵${placed}枚`);
   if (skipped > 0) parts.push(`台本に見つからず飛ばしたカット${skipped}件`);
   if (missing > 0) parts.push(`パッケージに無かった絵${missing}枚`);
   return parts.join('。') + '。';
