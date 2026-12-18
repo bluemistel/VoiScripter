@@ -637,6 +637,14 @@ export default function Settings({
                 <h4 className="text-[14.5px] font-bold text-fg mb-4">更新履歴</h4>
                 <div className="space-y-6">
                   <div>
+                    <h4 className="text-[14.5px] font-bold text-fg mb-2">v0.4.1</h4>
+                    <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
+                      <li>• 日本語入力が有効なままでも、話者の選択画面で数字キーによる選択に対応</li>
+                      <li>• シンプルモードで、プリセット名が複製・削除ボタンに隠れる問題を修正</li>
+                      <li>• Next.js を 16.4.6 に更新（セキュリティ修正）</li>
+                    </ul>
+                  </div>
+                  <div>
                     <h4 className="text-[14.5px] font-bold text-fg mb-2">v0.4.0</h4>
                     <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
                       <li>

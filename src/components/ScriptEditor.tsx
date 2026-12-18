@@ -563,7 +563,9 @@ function SortableBlock({
           />
         </div>
         {!isTogaki && (
-          <div className="shrink-0 flex items-center gap-2">
+          // 選択中（フォーカス中）は複製・削除のパレットが常に右端に重なるため、
+          // パレット幅（右端6px＋51px）と間隔の分だけプリセット名を左へ寄せる（デスクトップのみ。モバイルはパレットなし）
+          <div className={`shrink-0 flex items-center gap-2 ${!isMobileView && presets.length > 0 ? 'mr-14' : ''}`}>
             {renderMetaControls('text')}
           </div>
         )}

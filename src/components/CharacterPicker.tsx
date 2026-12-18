@@ -119,12 +119,37 @@ export default function CharacterPicker({
 
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229) return;
+      // 変換中の打鍵は扱わない
+      if (event.isComposing) return;
 
       const stop = () => {
         event.preventDefault();
         event.stopPropagation();
       };
+
+      // 数字キーは 0 がト書き、1〜9 が「有効キャラクターの並び順」
+      const selectByDigit = (digit: string) => {
+        if (digit === TOGAKI_NUMBER_KEY) {
+          stop();
+          onSelect('');
+          return;
+        }
+        const numberIndex = CHARACTER_NUMBER_KEYS.indexOf(digit);
+        const target = numberIndex >= 0 ? characters[numberIndex] : undefined;
+        if (target) {
+          stop();
+          onSelect(target.id);
+        }
+      };
+      const hasModifier = event.ctrlKey || event.altKey || event.metaKey;
+
+      // 日本語入力が有効なときは key が 'Process'（keyCode 229）になり、押した文字が分からない。
+      // 数字キーだけは物理キーの位置（code）から判定して選べるようにする
+      if (event.key === 'Process' || event.keyCode === 229) {
+        const digit = /^(?:Digit|Numpad)([0-9])$/.exec(event.code)?.[1];
+        if (digit !== undefined && !hasModifier && !event.shiftKey) selectByDigit(digit);
+        return;
+      }
 
       if (event.key === 'Escape') {
         stop();
@@ -148,22 +173,8 @@ export default function CharacterPicker({
         return;
       }
 
-      // 数字キーは 0 がト書き、1〜9 が「有効キャラクターの並び順」
-      if (!event.ctrlKey && !event.altKey && !event.metaKey) {
-        if (event.key === TOGAKI_NUMBER_KEY) {
-          stop();
-          onSelect('');
-          return;
-        }
-        const numberIndex = CHARACTER_NUMBER_KEYS.indexOf(event.key);
-        if (numberIndex >= 0) {
-          const target = characters[numberIndex];
-          if (target) {
-            stop();
-            onSelect(target.id);
-          }
-          return;
-        }
+      if (!hasModifier && /^[0-9]$/.test(event.key)) {
+        selectByDigit(event.key);
       }
     };
 
