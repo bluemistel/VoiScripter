@@ -639,6 +639,20 @@ export default function Settings({
                   <div>
                     <h4 className="text-[14.5px] font-bold text-fg mb-2">v0.4.1</h4>
                     <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
+                      <li>
+                        • VoiScripterBoard で作った絵コンテの読み込みに対応
+                        <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
+                          <li>• インポートメニューの「絵コンテのパッケージを読み込む（vsbx）」から読み込めます</li>
+                          <li>• カットごとに台本のブロックへ区切りを付け、カットの絵をストーリーボードに配置します</li>
+                          <li>• 対応するシーンや台本がない場合は、新しいシーンとして台本ごと追加します</li>
+                        </ul>
+                      </li>
+                      <li>
+                        • データ同期の対象バージョンを変更
+                        <ul className="text-[13px] leading-relaxed text-fg-sub space-y-1 ml-4">
+                          <li>• v0.4.0 以前のアプリでは同期・復元ができなくなります。最新版にアップデートしてからご利用ください</li>
+                        </ul>
+                      </li>
                       <li>• 日本語入力が有効なままでも、話者の選択画面で数字キーによる選択に対応</li>
                       <li>• シンプルモードで、プリセット名が複製・削除ボタンに隠れる問題を修正</li>
                       <li>• Next.js を 16.4.6 に更新（セキュリティ修正）</li>
