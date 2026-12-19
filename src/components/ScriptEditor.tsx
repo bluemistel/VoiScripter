@@ -2679,10 +2679,6 @@ export default function ScriptEditor({
                   className="fixed left-0 z-30 bg-canvas shadow-[1px_0_0_var(--color-hairline)] shrink-0 overflow-hidden flex flex-col"
                   style={{ width: panelWidth, top: storyPanelTop, height: `calc(100vh - ${storyPanelTop}px)` }}
                 >
-                  <div className="flex items-center justify-between p-2 px-3 bg-well shadow-[0_1px_0_var(--color-hairline)] shrink-0">
-                    <span className="text-sm font-semibold text-fg">ストーリーセパレート</span>
-                    <span className="text-xs text-fg-sub">幅 {Math.round(panelWidth)}px</span>
-                  </div>
                   <StoryPanelReel
                     segments={orderedSegments}
                     currentSegmentId={currentDisplayedSegmentId}
@@ -2705,7 +2701,7 @@ export default function ScriptEditor({
                   style={{ height: `calc(100vh - ${storyPanelTop}px)`, top: storyPanelTop, left: `${panelWidth}px` }}
                   onMouseDown={handleResizeStart}
                   role="separator"
-                  aria-label="ストーリーセパレートの幅を調整"
+                  aria-label="ストーリーパネルの幅を調整"
                 />
               </>
             )}
