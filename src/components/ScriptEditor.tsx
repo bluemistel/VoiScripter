@@ -2667,7 +2667,7 @@ export default function ScriptEditor({
             <p className="text-sm sm:text-base md:text-lg mb-4">4.より詳しい操作方法は設定＞ヘルプをご覧ください。</p>
             {isStoryPanelOpen && (
               <p className="text-xs text-fg-sub mt-2">
-                ストーリーセパレートを使うにはテキストブロックを2つ以上作成してください。
+                ストーリーパネルを使うにはテキストブロックを2つ以上作成してください。
               </p>
             )}
           </div>
